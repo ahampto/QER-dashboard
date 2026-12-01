@@ -55,3 +55,16 @@ def test_v23_components_can_reach_their_max():
 def test_weights_must_sum_to_100():
     with pytest.raises(ValueError):
         score(WB.head(1).assign(won=True), QERParams(w_a=30))
+
+
+def test_win_bonus_scales_with_share_of_points_v212():
+    """v2.12: every win keeps 1; the rest of the band's bonus scales with his share of the
+    team's points relative to a typical winner (0.38), full at or above it."""
+    from qer.formula import win_bonus
+    p = QERParams()
+    raw = np.array([70.0, 70.0, 70.0, 70.0, 20.0, 70.0])            # 70 -> +4 band, 20 -> +1 band
+    won = np.array([True, True, True, True, True, False])
+    share = np.array([0.0, 0.19, 0.38, 0.75, 0.0, 0.9])
+    assert np.allclose(win_bonus(raw, won, p, share), [1.0, 2.5, 4.0, 4.0, 1.0, 0.0])
+    assert np.allclose(win_bonus(raw, won, QERParams.v2_11(), share), [4, 4, 4, 4, 1, 0])
+    assert np.allclose(win_bonus(raw, won, p, np.full(6, np.nan)), [4, 4, 4, 4, 1, 0])   # unknown -> full

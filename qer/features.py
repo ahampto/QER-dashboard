@@ -39,7 +39,7 @@ PLAY_COLUMNS = [
     "home_team", "away_team", "home_score", "away_score", "posteam", "defteam",
     "drive", "fixed_drive_result", "play_type", "qtr", "down",
     "pass_attempt", "complete_pass", "sack", "qb_spike", "qb_kneel", "qb_scramble",
-    "two_point_attempt", "penalty_type",
+    "two_point_attempt", "penalty_type", "penalty_yards",
     "interception", "pass_touchdown", "rush_attempt", "rush_touchdown",
     "passing_yards", "rushing_yards", "yards_gained", "air_yards", "yards_after_catch",
     "epa", "yac_epa", "cpoe", "xyac_mean_yardage", "wp", "fumble", "fumble_lost", "aborted_play",
@@ -76,6 +76,18 @@ def _filtered_pass_epa(plays: pd.DataFrame, p: QERParams) -> pd.Series:
     ratio = np.where(yds > 0, np.clip(_epy_per_play(plays, p) / yds.where(yds > 0, 1), 0, 1), 1.0)
     epa = plays["epa"].fillna(0)
     return pd.Series(np.where(comp, epa * ratio, epa), index=plays.index)
+
+
+def _rtp_keep(plays: pd.DataFrame) -> pd.Series:
+    """Share of a roughing-the-passer play's EPA that belongs to the throw itself."""
+    if plays.empty:
+        return pd.Series(dtype=float, index=plays.index)
+    gained = plays["yards_gained"].fillna(0).clip(lower=0)
+    pen = (plays["penalty_yards"].fillna(0).clip(lower=0) if "penalty_yards" in plays
+           else pd.Series(0.0, index=plays.index))
+    thrown = plays["passer_player_id"].notna()           # a wiped-out play has no passer
+    share = np.where(gained + pen > 0, gained / (gained + pen).where(gained + pen > 0, 1), 1.0)
+    return pd.Series(np.where(thrown, share, 0.0), index=plays.index)
 
 
 def game_results(plays: pd.DataFrame) -> pd.DataFrame:
@@ -141,6 +153,15 @@ def drive_credits(plays: pd.DataFrame, p: QERParams = DEFAULT_PARAMS) -> pd.Data
     if p.dpi_rule == "neutral" and "penalty_type" in scoring:
         dpi = scoring["penalty_type"].eq("Defensive Pass Interference") & scoring["passer_player_id"].isna()
         scoring.loc[dpi, "drive_play_epa"] = 0.0
+    if p.rtp_rule == "neutral" and "penalty_type" in scoring:
+        # Roughing the passer is the defender's mistake: only the throw's own value counts,
+        # for the QB and the drive alike. A wiped-out play is left out of the drive (like drawn
+        # DPI); on a completion the penalty yards' part of the EPA is removed
+        # (EPA x yards gained / (gained + penalty yards)).
+        rtp = scoring["penalty_type"].eq("Roughing the Passer")
+        keep = _rtp_keep(scoring[rtp])
+        scoring.loc[rtp, "drive_play_epa"] = scoring.loc[rtp, "epa"].fillna(0) * keep
+        scoring.loc[rtp, "f_pass_epa"] = scoring.loc[rtp, "f_pass_epa"] * keep
     key = ["game_id", "posteam", "drive"]
     drive = scoring.groupby(key).agg(drive_epa=("drive_play_epa", "sum"),
                                      drive_result=("drive_label", "first")).reset_index()

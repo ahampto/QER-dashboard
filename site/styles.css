@@ -275,6 +275,9 @@ footer { color: var(--ink-3); font-size: 12px; padding-block: 0 32px; }
 .btn { background: var(--surface-2); border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 8px 12px; font-weight: 500; cursor: pointer; }
 .btn:hover { border-color: var(--qer); }
 tr.hl-row td { background: color-mix(in srgb, var(--qer) 8%, transparent); }
+/* rankings side by side: a clicked QB stays highlighted on both sides */
+tr.pin-row td { background: color-mix(in srgb, var(--gold) 16%, transparent); }
+tr.pin-row td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 .dotkey { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 8px; vertical-align: 1px; }
 .cmp-controls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; padding: 16px; margin-bottom: 16px; }
 .cmp-controls label { display: flex; flex-direction: column; gap: 6px; font: 500 10.5px/1 var(--f-mono); color: var(--ink-3); letter-spacing: .1em; text-transform: uppercase; min-width: 0; }

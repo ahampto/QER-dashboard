@@ -49,9 +49,10 @@ const initials = n => String(n).replace(/\b(Jr|Sr|II|III|IV)\.?$/,'').split(/\s+
 const headshot = url => url ? url.replace('/upload/', '/upload/c_fill,g_face,w_256,h_256/') : '';
 const photoOf = id => { const p = PL[id] || {}; return p.photo ? headshot(p.photo) : (p.photo_espn || ''); };
 
-let state = { rf: { minGames: 'auto', hideInjured: false }, season: null, week: null, view: 'rankings', qb: null, mweek: null, xm: 'pr', sm: 'season', chart: 'scatter', mmetric: 'power', dpct: true, dmed: true, dall: false, rby: 'power', rmetric: 'qer',
+let state = { rf: { minGames: 'auto', hideInjured: false, lastN: 3 }, rcmp: '', rtie: 'qer', qbN: 3, season: null, week: null, view: 'rankings', qb: null, mweek: null, xm: 'pr', sm: 'season', chart: 'scatter', mmetric: 'power', dpct: true, dmed: true, dall: false, rby: 'power', rmetric: 'qer',
   cmp: { a: null, b: null, opp: '', from: null, to: null, type: 'all', metric: 'qer' } };
-try { const r = JSON.parse(localStorage.getItem('qer.rank') || '{}'); if (r.rby) state.rby = r.rby; if (r.rmetric) state.rmetric = r.rmetric; if (r.rf) state.rf = { ...state.rf, ...r.rf }; } catch (e) {}
+try { const r = JSON.parse(localStorage.getItem('qer.rank') || '{}'); if (r.rby) state.rby = r.rby; if (r.rmetric) state.rmetric = r.rmetric; if (r.rf) state.rf = { ...state.rf, ...r.rf }; if (r.rcmp != null) state.rcmp = r.rcmp; if (r.rtie != null) state.rtie = r.rtie; } catch (e) {}
+try { const q = +localStorage.getItem('qer.qbN'); if (q) state.qbN = q; } catch (e) {}
 try { const v = localStorage.getItem('qer.view'); if (v) state.view = v; } catch (e) {}
 
 function avatar(id, team, size = 36, showNum = false) {
@@ -134,7 +135,7 @@ function renderStrip() {
 }
 function fmtTime(t) { if (!t) return ''; let [h, m] = t.split(':').map(Number); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(m).padStart(2, '0')} ${ap}`; }
 
-// ---------- ranking modes: what to rank by (Power / Season / Last 3) x which metric (QER / Passer / QBR)
+// ---------- ranking modes: what to rank by (Power / Season / Last N games) x which metric (QER / Passer / QBR)
 const METRICS = {
   qer: { label: 'QER', short: 'QER', game: g => g.qer, scale: v => v },
   pr: { label: 'Passer rating', short: 'Passer', unit: ' (0–158.3)', game: g => g.passer_rating, scale: v => v / 158.3 * 100 },
@@ -143,9 +144,17 @@ const METRICS = {
   epa: { label: 'EPA per dropback', short: 'EPA/DB', dec: 2, game: g => g.epa_per_db, scale: v => Math.max(0, Math.min(100, (v + 0.5) / 1.1 * 100)) },
   epy: { label: 'EPY per dropback', short: 'EPY/DB', dec: 2, game: g => g.epy_per_db, scale: v => Math.max(0, Math.min(100, v / 9 * 100)) },
   cpoe: { label: 'CPOE', short: 'CPOE', dec: 1, game: g => g.cpoe, scale: v => Math.max(0, Math.min(100, (v + 20) / 40 * 100)) },
+  // his team's record in the games he played (value = win share, ties count half; shown as W-L)
+  rec: { label: 'Team record', short: 'Record', game: g => winVal(g), scale: v => v * 100 },
 };
 const fmtM = (k, v) => v == null ? '–' : (METRICS[k].dec === 2 ? f2(v) : f1(v));
-const BY = { power: 'Power rating', season: 'Season average', last3: 'Last 3 games' };
+// 'last3' is the stored key for "his last N games" (N = state.rf.lastN, 3 by default)
+const lastN = () => Math.max(1, +state.rf.lastN || 3);
+const BY = () => ({ power: 'Power rating', season: 'Season average', last3: `Last ${lastN()} games` });
+// W-L(-T) over a list of his games (his team's result in each game he played)
+const recOf = gs => { const w = gs.filter(g => g.result === 'W').length, l = gs.filter(g => g.result === 'L').length, t = gs.filter(g => g.result === 'T').length; return `${w}-${l}${t ? '-' + t : ''}`; };
+// the "Last games" picker (Rankings and the QB page each have their own setting)
+const lastCtrl = (N, name = 'rlast', max = 22) => `<div><span class="eyebrow">Last games</span><div style="display:flex;gap:6px;align-items:center"><div class="wk-toggle" role="group" aria-label="Last games">${[3, 4, 8].map(k => `<button data-${name}="${k}" aria-pressed="${k === N}">${k}</button>`).join('')}</div><input id="${name}-custom" type="number" min="1" max="${max}" value="${N}" title="Average and record over his last this many games this season" aria-label="Last games" style="width:58px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#161f2a);color:var(--ink);padding:0 8px;font:inherit"></div></div>`;
 // Season (or any multi-game) QER: every game counts, weighted by dropbacks, so a QB's
 // 4-snap game counts as 4 snaps, not as a full start. Matches season_qer in qer/power.py.
 const START_DB = 10;   // a game with this many dropbacks is a "start" (best game, elite/poor counts)
@@ -157,32 +166,61 @@ function passerRating(c, a, y, t, i) {
   if (!a) return null; const cl = v => Math.max(0, Math.min(2.375, v));
   return Math.floor((cl((c / a - .3) * 5) + cl((y / a - 3) * .25) + cl(t / a * 20) + cl(2.375 - i / a * 25)) / 6 * 1000 + .5) / 10;
 }
-function metricValues(sn, W, metric) {
-  const gl = gamesThrough(sn.qb_id, W), last = gl.slice(-3);
-  if (metric === 'qer') return { season: sn.season_qer, last3: sn.last3_qer, trend: gl.map(g => g.qer) };
+// ---- values over any set of games (a season, or his last N games)
+const winVal = g => g.result === 'W' ? 1 : g.result === 'T' ? 0.5 : g.result === 'L' ? 0 : null;
+function metricOver(metric, gs) {
+  if (!gs.length) return null;
+  if (metric === 'qer') return avgQER(gs);
   if (metric === 'pr') {
-    const sum = gs => gs.reduce((a, g) => [a[0] + g.comp, a[1] + g.att + (g.spikes || 0), a[2] + g.yds, a[3] + g.td, a[4] + g.ints], [0, 0, 0, 0, 0]);
-    return { season: sn.season_passer_rating, last3: passerRating(...sum(last)), trend: gl.map(g => g.passer_rating / 158.3 * 100) };
+    const s = gs.reduce((a, g) => [a[0] + g.comp, a[1] + g.att + (g.spikes || 0), a[2] + g.yds, a[3] + g.td, a[4] + g.ints], [0, 0, 0, 0, 0]);
+    return passerRating(...s);
   }
-  if (metric === 'qbr') {
-    const q = gl.filter(g => g.qbr != null), q3 = q.slice(-3);
-    return { season: sn.season_qbr, last3: q3.length ? q3.reduce((a, g) => a + g.qbr, 0) / q3.length : null, trend: q.map(g => g.qbr) };
-  }
-  // EPA/DB per dropback, EPY/DB per counted dropback, CPOE per attempt: weighted over his games
-  const agg = gs => {
-    if (!gs.length) return null;
-    if (metric === 'epa') { const d = gs.reduce((a, g) => a + g.dropbacks, 0); return d ? gs.reduce((a, g) => a + (g.epa_per_db ?? 0) * g.dropbacks, 0) / d : null; }
-    if (metric === 'epy') { const d = gs.reduce((a, g) => a + (g.qer_db ?? g.dropbacks), 0); return d ? gs.reduce((a, g) => a + (g.epy ?? 0), 0) / d : null; }
-    const c = gs.filter(g => g.cpoe != null), a = c.reduce((t, g) => t + g.att, 0);
-    return a ? c.reduce((t, g) => t + g.cpoe * g.att, 0) / a : null;
-  };
-  const M = METRICS[metric];
-  return { season: agg(gl), last3: agg(last), trend: gl.filter(g => M.game(g) != null).map(g => M.scale(M.game(g))) };
+  if (metric === 'qbr') { const q = gs.filter(g => g.qbr != null); return q.length ? q.reduce((a, g) => a + g.qbr, 0) / q.length : null; }
+  if (metric === 'rec') { const r = gs.map(winVal).filter(v => v != null); return r.length ? r.reduce((a, v) => a + v, 0) / r.length : null; }
+  if (metric === 'epa') { const d = gs.reduce((a, g) => a + g.dropbacks, 0); return d ? gs.reduce((a, g) => a + (g.epa_per_db ?? 0) * g.dropbacks, 0) / d : null; }
+  if (metric === 'epy') { const d = gs.reduce((a, g) => a + (g.qer_db ?? g.dropbacks), 0); return d ? gs.reduce((a, g) => a + (g.epy ?? 0), 0) / d : null; }
+  const c = gs.filter(g => g.cpoe != null), a = c.reduce((t, g) => t + g.att, 0);   // CPOE, per attempt
+  return a ? c.reduce((t, g) => t + g.cpoe * g.att, 0) / a : null;
+}
+// His games through week W, oldest first. With back = true, last season's games (regular season and
+// playoffs) come first, so "his last N games" reaches back into last season when N is more than he
+// has played this season.
+const PINS = new Set();   // QBs highlighted in the side-by-side view (kept while you change filters)
+let PREV = null, PREV_LOADING = false;   // { season, games } for the season before the one shown, loaded on demand
+const prevReady = () => !MANIFEST.seasons.some(x => x.season === state.season - 1) || (PREV && PREV.season === state.season - 1);
+function poolGames(id, W, back = false) {
+  const cur = gamesThrough(id, W);
+  if (!back || !PREV || PREV.season !== state.season - 1) return cur;
+  const prev = PREV.games.filter(g => g.qb_id === id)
+    .sort((a, b) => (a.season_type === b.season_type ? 0 : a.season_type === 'POST' ? 1 : -1) || a.week - b.week);
+  return [...prev, ...cur];
+}
+// "Last N games" counts back from the current week: his team's last N games through week W (byes
+// skipped; reaching into last season when back = true). He gets the games he played in those weeks,
+// so a QB who missed some of them has fewer than N.
+const gKey = g => (g.season ?? state.season) * 100 + g.week;
+function lastTeamGames(id, team, W, N, back = false) {
+  const keys = new Set();
+  if (back && PREV && PREV.season === state.season - 1) PREV.games.forEach(g => { if (g.team === team) keys.add(gKey(g)); });
+  GAMES.forEach(g => { if (g.team === team && g.week <= W) keys.add(gKey(g)); });
+  const lastN = new Set([...keys].sort((a, b) => a - b).slice(-N));
+  return poolGames(id, W, back).filter(g => lastN.has(gKey(g)));
+}
+// this season's value, the value over his last n games (or over the games in win), and the trend line
+function metricValues(sn, W, metric, n = 3, back = false, win = null) {
+  const cur = gamesThrough(sn.qb_id, W), pool = poolGames(sn.qb_id, W, back), last = win || pool.slice(-n);
+  const season = !cur.length ? null : ['rec', 'epa', 'epy', 'cpoe'].includes(metric) ? metricOver(metric, cur)
+    : metric === 'qer' ? sn.season_qer : metric === 'pr' ? sn.season_passer_rating : sn.season_qbr;
+  const recent = win ? metricOver(metric, win) : metric === 'qbr' ? metricOver('qbr', pool.filter(g => g.qbr != null).slice(-n)) : metricOver(metric, last);
+  const tm = metric === 'rec' ? METRICS.qer : METRICS[metric], tg = back ? pool.slice(-Math.max(n, cur.length)) : cur;
+  return { season, recent, trend: tg.filter(g => tm.game(g) != null).map(g => tm.scale(tm.game(g))) };
 }
 // minimum starts to be listed: a number, or 'auto' = half the weeks played so far (at least 2)
+const saveRank = () => { try { localStorage.setItem('qer.rank', JSON.stringify({ rby: state.rby, rmetric: state.rmetric, rcmp: state.rcmp, rtie: state.rtie, rf: state.rf })); } catch (e) {} };
+const saveQbN = () => { try { localStorage.setItem('qer.qbN', String(state.qbN)); } catch (e) {} };   // QB page's own memory
 function minStarts(W) {
   const v = state.rf.minGames;
-  if (v !== 'auto') return +v || 1;
+  if (v !== 'auto') return Math.max(0, +v || 0);
   const played = WEEKS.filter(w => w <= W && GAMES.some(g => g.week === w && g.season_type === 'REG')).length;
   return Math.max(2, Math.ceil(played / 2));
 }
@@ -195,101 +233,196 @@ function injuredAt(week) {
   const wk = rows.length ? Math.max(...rows.map(i => i.week)) : null;
   return new Set(rows.filter(i => i.week === wk && /out|doubtful|ir|reserve/i.test(i.report_status)).map(i => i.player_id));
 }
-function ranking(W, metric, by) {
-  const f = state.rf, hurt = f.hideInjured ? injuredAt(W) : new Set();
-  const need = minStarts(W);
-  const rows = snap(W).filter(p => p.ranked && startsOf(p) >= need && !hurt.has(p.qb_id)).map(sn => {
-    const mv = metricValues(sn, W, metric);
-    return { sn, ...mv, value: by === 'power' ? sn.power : by === 'season' ? mv.season : mv.last3 };
-  }).filter(r => r.value != null);
-  rows.sort((a, b) => b.value - a.value);
-  rows.forEach((r, i) => r.rank = i > 0 && rows[i - 1].value === r.value ? rows[i - 1].rank : i + 1);
-  return rows;
+// Rank rows by a value (higher is better); equal values are separated by the tie-breaker when one is set.
+function rankBy(rows, val, tie) {
+  const k = rows.filter(r => val(r) != null).sort((a, b) => val(b) - val(a) || (tie ? (tie(b) ?? -1e9) - (tie(a) ?? -1e9) : 0));
+  const same = (a, b) => val(a) === val(b) && (!tie || tie(a) === tie(b));
+  const rank = new Map();
+  k.forEach((r, i) => rank.set(r, i > 0 && same(k[i - 1], r) ? rank.get(k[i - 1]) : i + 1));
+  return rank;
 }
-function seg(name, opts, cur, disabled = []) {
+function pseudoSnap(id, gl) {   // a QB who hasn't played this season but whose last N games reach into last season
+  const last = gl[gl.length - 1] || {};
+  return { qb_id: id, team: last.team, ranked: true, games: 0, starts: 0, dropbacks: 0, wins: 0, losses: 0, ties: 0,
+    power: null, season_qer: null, season_passer_rating: null, season_qbr: null, last3_qer: null, none_this_season: true };
+}
+// One ranking. by: power | season (this season) | last3 (his last N games, reaching into last season
+// if needed). Min starts always counts starts this season.
+function ranking(W, metric, by) {
+  const f = state.rf, hurt = f.hideInjured ? injuredAt(W) : new Set(), N = lastN(), need = minStarts(W);
+  const back = by === 'last3', tieK = state.rtie && state.rtie !== metric ? state.rtie : null;
+  let base = snap(W);
+  if (back) {
+    const have = new Set(base.map(p => p.qb_id));
+    const extra = [...new Set((PREV?.games || []).map(g => g.qb_id))].filter(id => !have.has(id));
+    base = [...base, ...extra.map(id => pseudoSnap(id, poolGames(id, W, true)))];
+  } else base = base.filter(p => p.ranked);
+  const rows = base.filter(p => !hurt.has(p.qb_id)).map(sn => {
+    const pool = poolGames(sn.qb_id, W, back), lastG = lastTeamGames(sn.qb_id, sn.team, W, N, true);
+    const win = back ? lastG : gamesThrough(sn.qb_id, W);
+    const starts = startsOf(sn);   // Min starts always counts starts this season (0 lists QBs with no games this year)
+    const mv = metricValues(sn, W, metric, N, back, lastG);
+    const r = { sn, ...mv, starts, pool, win, lastG, value: by === 'power' ? sn.power : by === 'season' ? mv.season : mv.recent };
+    r.tb = tieK ? metricOver(tieK, win) : null;
+    return r;
+  }).filter(r => r.starts >= need && r.value != null);
+  const rk = rankBy(rows, r => r.value, tieK ? r => r.tb : null);
+  rows.forEach(r => r.rank = rk.get(r));
+  return rows.sort((a, b) => a.rank - b.rank);
+}
+function seg(name, opts, cur, disabled = [], why = 'Power is built from QER only') {
   return `<div class="wk-toggle" role="group" aria-label="${name}">${Object.entries(opts).map(([k, l]) =>
-    `<button data-${name}="${k}" aria-pressed="${k === cur}" ${disabled.includes(k) ? 'disabled title="Power is built from QER only"' : ''}>${l}</button>`).join('')}</div>`;
+    `<button data-${name}="${k}" aria-pressed="${k === cur}" ${disabled.includes(k) ? `disabled title="${why}"` : ''}>${l}</button>`).join('')}</div>`;
 }
 
 // ---------- rankings
+const METRIC_OPTS = { qer: 'QER', pr: 'Passer rating', qbr: 'QBR', epa: 'EPA/DB', epy: 'EPY/DB', cpoe: 'CPOE', rec: 'Record' };
+const selStyle = 'height:34px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#161f2a);color:var(--ink);padding:0 8px;font:inherit';
 function renderRankings() {
-  const W = state.week, metric = state.rmetric, by = state.rby;
-  const rows = ranking(W, metric, by);
+  const W = state.week;
+  if (state.rcmp === state.rmetric) state.rcmp = '';
+  const cmp = state.rcmp || null;
+  // Power is QER-only; in compare, both sides rank by the same window, so Power isn't offered there
+  if (state.rby === 'power' && (state.rmetric !== 'qer' || cmp)) state.rby = 'season';
+  const metric = state.rmetric, by = state.rby;
+  if (!prevReady()) {   // his last N games can reach into last season: load it first
+    if (!PREV_LOADING) {
+      PREV_LOADING = true;
+      loadSeason(state.season - 1).then(d => { const ps = state.season - 1; PREV = { season: ps, games: d.games.map(g => ({ ...g, season: ps })) }; })
+        .catch(() => { PREV = { season: state.season - 1, games: [] }; })
+        .finally(() => { PREV_LOADING = false; if (state.view === 'rankings') renderRankings(); });
+    }
+    $('#view-rankings').innerHTML = `<div class="panel empty"><h3>Loading ${state.season - 1} games…</h3></div>`; return;
+  }
+  const N = lastN(), need = minStarts(W), back = by === 'last3';
+  const rows = ranking(W, metric, by), brows = cmp ? ranking(W, cmp, by) : null;
   const pi = WEEKS.indexOf(W);
-  const prevRank = pi > 0 ? Object.fromEntries(ranking(WEEKS[pi - 1], metric, by).map(r => [r.sn.qb_id, r.rank])) : {};
-  rows.forEach(r => {
-    r.change = prevRank[r.sn.qb_id] == null ? null : prevRank[r.sn.qb_id] - r.rank;
-    r.back = r.change == null && POWER.some(p => p.qb_id === r.sn.qb_id && p.week < W && p.ranked);
-  });
+  const moves = (list, m) => {
+    const prev = pi > 0 ? new Map(ranking(WEEKS[pi - 1], m, by).map(r => [r.sn.qb_id, r.rank])) : new Map();
+    list.forEach(r => { r.change = prev.get(r.sn.qb_id) == null ? null : prev.get(r.sn.qb_id) - r.rank;
+      r.back = r.change == null && POWER.some(p => p.qb_id === r.sn.qb_id && p.week < W && p.ranked); });
+  };
+  moves(rows, metric); if (brows) moves(brows, cmp);
   const s = snap(W), prov = s.filter(p => p.active && !p.ranked);
   const hiddenHurt = state.rf.hideInjured ? s.filter(p => p.ranked && injuredAt(W).has(p.qb_id)) : [];
-  const need = minStarts(W);
-  const hiddenFew = s.filter(p => p.ranked && startsOf(p) < need);
-  if (!rows.length) { $('#view-rankings').innerHTML = `<div class="panel empty"><h3>No QBs match these filters</h3><p>Lower the minimum games for week ${W}.</p></div>`; return; }
-  const top = rows[0], tsn = top.sn;
+  const shown = new Set(rows.map(r => r.sn.qb_id)), hurtIds = new Set(hiddenHurt.map(p => p.qb_id));
+  const hiddenFew = s.filter(p => p.ranked && !shown.has(p.qb_id) && !hurtIds.has(p.qb_id));
+  const M = METRICS[metric], B = cmp ? METRICS[cmp] : null;
+  const tieTxt = m => state.rtie && state.rtie !== m ? ` Ties are broken by ${METRICS[state.rtie].label} over the same games.` : '';
+  const winWords = by === 'season' ? `${state.season} season average, through week ${W}` : `his team's last ${N} game${N === 1 ? '' : 's'} counting back from week ${W} (byes skipped${W < N + 2 ? `, reaching into ${state.season - 1}` : ''}); only the games he played count`;
+  const controls = `
+      <div class="controls"><div><span class="eyebrow">Rank by</span>${seg('rby', BY(), by, metric === 'qer' && !cmp ? [] : ['power'], cmp ? 'Power has no second metric to compare' : 'Power is built from QER only')}</div>
+        <div><span class="eyebrow">Metric</span>${seg('rmetric', METRIC_OPTS, metric)}</div>
+        <div><span class="eyebrow">Compare side by side</span><div style="display:flex;gap:6px;align-items:center"><select id="rcmp" aria-label="Second ranking, side by side" style="${selStyle}">
+          <option value="">Off</option>${Object.entries(METRIC_OPTS).filter(([k]) => k !== metric).map(([k, l]) => `<option value="${k}" ${k === cmp ? 'selected' : ''}>${l}</option>`).join('')}</select>${cmp ? `<button data-rswap="1" title="Swap the two sides" style="${selStyle};padding:0 10px;cursor:pointer">⇄ Swap</button>` : ''}</div></div>
+        <div><span class="eyebrow">Ties broken by</span><select id="rtie" aria-label="Tie-breaker metric" style="${selStyle}">
+          <option value="">None</option>${Object.entries(METRIC_OPTS).map(([k, l]) => `<option value="${k}" ${k === state.rtie ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div><span class="eyebrow">Min starts</span><div style="display:flex;gap:6px;align-items:center"><div class="wk-toggle" role="group" aria-label="Minimum starts">${[['auto', `Auto (${state.rf.minGames === 'auto' ? need : '½ of weeks'})`], ['2', '2+'], ['4', '4+'], ['6', '6+']].map(([k, l]) => `<button data-rmin="${k}" aria-pressed="${k === String(state.rf.minGames)}" ${k === 'auto' ? 'title="Half the weeks played so far, at least 2"' : ''}>${l}</button>`).join('')}</div><input id="rmin-custom" type="number" min="0" max="22" value="${need}" title="Type any minimum number of ${state.season} starts (0 also lists QBs who haven't played this season)" aria-label="Minimum starts" style="width:58px;${selStyle}"></div></div>
+        ${lastCtrl(N, 'rlast', 40)}
+        <div><span class="eyebrow">Injured</span><div class="wk-toggle" role="group"><button data-rinj="1" aria-pressed="${state.rf.hideInjured}" title="Hide QBs listed Out, Doubtful or on IR in the latest injury report">${state.rf.hideInjured ? 'Hidden' : 'Shown'}</button></div></div></div>`;
+  if (!rows.length) { $('#view-rankings').innerHTML = `<div class="sec-head"><div><h2>Rankings</h2></div>${controls}</div><div class="panel empty"><h3>No QBs match these filters</h3><p>Lower the minimum starts for week ${W}.</p></div>`; return; }
+  const rec = p => p.none_this_season ? '–' : `${p.wins}-${p.losses}${p.ties ? '-' + p.ties : ''}`;
+  const winLabel = by === 'season' ? 'season' : `last ${N}`;
+  const valLabel = (m = metric) => by === 'power' ? 'Power' : `${METRICS[m].short} · ${winLabel}`;
+  const fmtV = (v, r, k = metric) => by === 'power' ? f1(v) : k === 'rec' ? (r ? recOf(r.win) : '–') : fmtM(k, v);
+  const teamsOf = r => { const ts = [...new Set(r.win.map(g => g.team).filter(Boolean))].reverse(); return ts.length > 1 ? ts.join(' · ') : (r.sn.team || ts[0] || ''); };
+  const fromPrev = r => back ? r.win.filter(g => g.season === state.season - 1).length : 0;
+  const sub = r => { const p = r.sn, k = fromPrev(r);
+    const miss = back && r.lastG.length < N ? `played ${r.lastG.length} of last ${N}` : '';
+    const extra = [miss, k ? `${k} from ${state.season - 1}` : ''].filter(Boolean).join(', ');
+    return p.none_this_season ? `${teamsOf(r)} · <i>no ${state.season} games</i>`
+      : `${back ? teamsOf(r) : p.team} · ${gpLabel(p)}${extra ? ` · <i>${extra}</i>` : ''}`; };
+  const who = (r, link = false) => { const p = r.sn; return `<td class="l"><div class="who">${avatar(p.qb_id, p.team, 36)}<div><b${link ? ` data-qb="${p.qb_id}" class="qb-link" title="Open ${esc(nameOf(p.qb_id))}'s page" tabindex="0" style="cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px"` : ''}>${esc(nameOf(p.qb_id))}</b><span title="${p.none_this_season ? `${r.starts} starts in ${state.season - 1}` : gpTitle(p)}">${sub(r)}</span> ${injPill(p.qb_id)}</div></div></td>`; };
+  const barCell = (r, list, m) => { const Mm = METRICS[m], sc = x => by === 'power' ? x.value : Mm.scale(x.value);
+    const v = list.map(sc), lo = Math.min(...v), hi = Math.max(...v);
+    return `<td><div class="pbar"><i style="--w:${hi === lo ? 100 : Math.max(4, (sc(r) - lo) / (hi - lo) * 100)}%"></i><b class="num">${fmtV(r.value, r, m)}</b></div></td>`; };
+  const blurbFor = (m) => m === 'rec' ? `Ranked by his team's record in the games he played: ${winWords}.${tieTxt(m)}` : `Ranked by ${METRICS[m].label}: ${winWords}.${tieTxt(m)} No adjustment for sample size.`;
+  const notes = `
+    ${hiddenHurt.length || hiddenFew.length ? `<p class="note">Hidden by filters: ${[...hiddenHurt.map(p => `${esc(nameOf(p.qb_id))} (injured)`), ...hiddenFew.map(p => `${esc(nameOf(p.qb_id))} (${startsOf(p) >= need ? `didn't play in ${p.team}'s last ${N}` : `${startsOf(p)} GP`})`)].join(' · ')}.</p>` : ''}
+    <p class="note">Last games counts back from week ${W}: his team's last ${N} games (byes skipped), averaged over the ones he played, weighted by dropbacks like the season average. A QB who missed some of them shows "played 2 of last ${N}" and is ranked on those games. Early in the season the ${N} games reach into ${state.season - 1} (playoffs included), and the team line shows every team in those games. Min starts always counts ${state.season} starts; set it to 0 to also list QBs who haven't played this season. Records are his team's record in the games he played: "Rec · last ${N}" for those games, "Rec · ${state.season}" for this season.${state.rtie ? ` Ties are broken by ${METRICS[state.rtie].label} over the same games.` : ''} GP counts ${state.season} starts (10+ dropbacks); * means he also had a short appearance. Min starts "Auto" asks for half the weeks played so far (at least 2). NEW = ranked for the first time this season. BACK = returning after missing games. Other metric columns are ${state.season} season figures. Passer rating is on its usual 0–158.3 scale; trend lines scale it to 100.${prov.length ? ` Provisional, too few games to rank: ${prov.map(p => `${esc(nameOf(p.qb_id))} (${p.team})`).join(' · ')}.` : ''}</p>`;
+
+  // ---- side by side: two full rankings over the same games and filters
+  if (cmp) {
+    const otherRank = (list) => new Map(list.map(r => [r.sn.qb_id, r.rank]));
+    const ra = otherRank(rows), rb = otherRank(brows);
+    const table = (list, m, other, om) => `
+      <div class="panel cmp-side" style="padding:16px 16px 6px"><h3 style="margin:0 0 4px">${METRICS[m].label}</h3><p class="dim" style="margin:0 0 10px;font-size:13px">${blurbFor(m)}</p>
+        <div class="tbl-wrap"><table>
+        <thead><tr><th class="l">#</th><th class="l">Quarterback</th><th>${valLabel(m)}</th><th title="Where he ranks by ${METRICS[om].label}">${METRICS[om].short} #</th></tr></thead>
+        <tbody>${list.map(r => { const o = other.get(r.sn.qb_id), d = o == null ? null : o - r.rank;
+          return `<tr data-pin="${r.sn.qb_id}" style="cursor:pointer" title="Click to highlight on both sides; click the name for his page" class="${r.rank === 1 ? 'top1' : ''}${PINS.has(r.sn.qb_id) ? ' pin-row' : ''}"><td class="l rk num">${r.rank}</td>${who(r, true)}<td class="num"><b style="font:600 18px/1 var(--f-display)">${fmtV(r.value, r, m)}</b></td>
+          <td class="num" title="${o == null ? 'Not ranked by ' + METRICS[om].label : `No. ${o} by ${METRICS[om].label}`}">${o ?? '–'}${d ? ` <span class="dim" style="font-size:12px">(${d > 0 ? '+' : ''}${d})</span>` : ''}</td></tr>`; }).join('')}</tbody>
+        </table></div></div>`;
+    $('#view-rankings').innerHTML = `
+      <div class="sec-head"><div><div class="eyebrow">${BY()[by]} · ${M.label} and ${B.label} · through week ${W}</div>
+        <h2>${M.label} and ${B.label}, side by side</h2>
+        <p>Two rankings over the same games and filters. The "#" column on each side shows where he ranks on the other side (in brackets, how many places apart). Click a row to highlight that QB on both sides (click again to clear; you can pick several), or click his name to open his page.${PINS.size ? ` <button data-unpin="1" style="${selStyle};height:28px;padding:0 10px;cursor:pointer">Clear highlights (${PINS.size})</button>` : ''}</p></div>
+        ${controls}</div>
+      <div class="cmp-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:16px;align-items:start">
+        ${table(rows, metric, rb, cmp)}${table(brows, cmp, ra, metric)}
+      </div>${notes}`;
+    const grid = $('#view-rankings .cmp-grid');
+    const mark = (id, on) => grid.querySelectorAll(`tr[data-pin="${id}"]`).forEach(tr => tr.classList.toggle('hl-row', on));
+    grid.addEventListener('mouseover', e => { const tr = e.target.closest('tr[data-pin]'); if (tr) mark(tr.dataset.pin, true); });
+    grid.addEventListener('mouseout', e => { const tr = e.target.closest('tr[data-pin]'); if (tr) mark(tr.dataset.pin, false); });
+    return;
+  }
+
+  // ---- one ranking
+  const top = rows[0], tsn = top.sn, t = TEAM[tsn.team] || {};
   const movers = rows.filter(r => r.change != null);
   const up = [...movers].sort((a, b) => b.change - a.change).slice(0, 2).filter(r => r.change > 0);
   const down = [...movers].sort((a, b) => a.change - b.change).slice(0, 2).filter(r => r.change < 0);
-  const rec = p => `${p.wins}-${p.losses}${p.ties ? '-' + p.ties : ''}`;
-  const t = TEAM[tsn.team] || {};
-  const M = METRICS[metric];
-  const valLabel = by === 'power' ? 'Power' : `${M.short} · ${by === 'season' ? 'season' : 'last 3'}`;
-  const fmtV = v => by === 'power' ? f1(v) : fmtM(metric, v);
-  const scaled = r => by === 'power' ? r.value : M.scale(r.value);
-  const vals = rows.map(scaled), lo = Math.min(...vals), hi = Math.max(...vals);
+  const qerN = r => metricOver('qer', r.lastG);
+  const recN = r => recOf(r.lastG);
   const blurb = by === 'power'
     ? `Power blends each QB's ${state.season} QER with his own ${state.season - 1} season (league average for rookies). The more he plays, the more his ${state.season} games count. Built from QER only.`
-    : `Ranked by ${M.label}, ${by === 'season' ? 'season average' : 'average of his last 3 games'}, through week ${W}. No adjustment for sample size.`;
-  const others = ['qer', 'pr', 'qbr', 'epa', 'epy'].filter(k => k !== metric);
-  const seasonOf = (sn, k) => k === 'qer' ? sn.season_qer : k === 'pr' ? sn.season_passer_rating : k === 'qbr' ? sn.season_qbr : metricValues(sn, W, k).season;
+    : blurbFor(metric);
+  const others = ['qer', 'pr', 'qbr', 'epa', 'epy'].filter(k => k !== metric && !(metric === 'rec' && k === 'qer'));
+  const seasonOf = (sn, k) => sn.none_this_season ? null : k === 'qer' ? sn.season_qer : k === 'pr' ? sn.season_passer_rating : k === 'qbr' ? sn.season_qbr : metricValues(sn, W, k).season;
   $('#view-rankings').innerHTML = `
-    <div class="sec-head"><div><div class="eyebrow">${BY[by]}${by === 'power' ? '' : ' · ' + M.label} · through week ${W}</div>
+    <div class="sec-head"><div><div class="eyebrow">${BY()[by]}${by === 'power' ? '' : ' · ' + M.label} · through week ${W}</div>
       <h2>${by === 'power' ? "Who's playing the best football right now" : `${M.label} rankings`}</h2>
       <p>${blurb}</p></div>
-      <div class="controls"><div><span class="eyebrow">Rank by</span>${seg('rby', BY, by, metric === 'qer' ? [] : ['power'])}</div>
-        <div><span class="eyebrow">Metric</span>${seg('rmetric', { qer: 'QER', pr: 'Passer rating', qbr: 'QBR', epa: 'EPA/DB', epy: 'EPY/DB', cpoe: 'CPOE' }, metric)}</div>
-        <div><span class="eyebrow">Min starts</span><div style="display:flex;gap:6px;align-items:center"><div class="wk-toggle" role="group" aria-label="Minimum starts">${[['auto', `Auto (${state.rf.minGames === 'auto' ? need : '½ of weeks'})`], ['2', '2+'], ['4', '4+'], ['6', '6+']].map(([k, l]) => `<button data-rmin="${k}" aria-pressed="${k === String(state.rf.minGames)}" ${k === 'auto' ? 'title="Half the weeks played so far, at least 2"' : ''}>${l}</button>`).join('')}</div><input id="rmin-custom" type="number" min="1" max="22" value="${need}" title="Type any minimum number of starts" aria-label="Minimum starts" style="width:58px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#161f2a);color:var(--ink);padding:0 8px;font:inherit"></div></div>
-        <div><span class="eyebrow">Injured</span><div class="wk-toggle" role="group"><button data-rinj="1" aria-pressed="${state.rf.hideInjured}" title="Hide QBs listed Out, Doubtful or on IR in the latest injury report">${state.rf.hideInjured ? 'Hidden' : 'Shown'}</button></div></div></div></div>
+      ${controls}</div>
     <div class="hero">
       <div class="panel hero-main" data-qb="${tsn.qb_id}" style="--tc:${teamColor(tsn.team)}" tabindex="0">
         ${avatar(tsn.qb_id, tsn.team, 108)}
         <div><div class="hero-rank">No. 1 · ${moveChip(top.change, top.back)}</div>
           <div class="hero-name">${esc(nameOf(tsn.qb_id))}</div>
-          <div class="hero-team">${PL[tsn.qb_id]?.jersey ? '#' + esc(PL[tsn.qb_id].jersey) + ' · ' : ''}${esc(t.team_name || tsn.team)} · ${rec(tsn)} ${injPill(tsn.qb_id)}</div>
+          <div class="hero-team">${PL[tsn.qb_id]?.jersey ? '#' + esc(PL[tsn.qb_id].jersey) + ' · ' : ''}${esc(back ? teamsOf(top) : (t.team_name || tsn.team))} · ${rec(tsn)} ${injPill(tsn.qb_id)}</div>
           <div class="hero-stats">
             <div class="stat"><small>Season QER</small><b class="num">${f1(tsn.season_qer)}</b></div>
-            <div class="stat"><small>Last 3 QER</small><b class="num">${f1(tsn.last3_qer)}</b></div>
+            <div class="stat"><small>Last ${N} QER</small><b class="num">${f1(qerN(top))}</b></div>
+            <div class="stat"><small>Last ${N} record</small><b class="num">${recN(top)}</b></div>
             <div class="stat"><small>Power</small><b class="num">${f1(tsn.power)}</b></div>
             <div class="stat"><small>Passer Rtg</small><b class="num">${f1(tsn.season_passer_rating)}</b></div>
             <div class="stat"><small>QBR</small><b class="num">${f1(tsn.season_qbr)}</b></div>
           </div></div>
-        <div class="hero-power"><small>${valLabel}</small><b class="num">${fmtV(top.value)}</b><span title="${gpTitle(tsn)}">${startsOf(tsn)} games · ${tsn.dropbacks} DB</span></div>
+        <div class="hero-power"><small>${valLabel()}</small><b class="num">${fmtV(top.value, top)}</b><span title="${gpTitle(tsn)}">${back ? `played ${top.lastG.length} of ${esc(tsn.team)}'s last ${N}` : `${startsOf(tsn)} games · ${tsn.dropbacks} DB`}</span></div>
       </div>
       <div class="panel side">
         <h3>Movers this week</h3>
-        ${up.map(moverRow).join('') || '<span class="dim">No risers yet.</span>'}
-        ${down.length ? '<div class="divider"></div>' + down.map(moverRow).join('') : ''}
+        ${up.map(r => moverRow(r, fmtV)).join('') || '<span class="dim">No risers yet.</span>'}
+        ${down.length ? '<div class="divider"></div>' + down.map(r => moverRow(r, fmtV)).join('') : ''}
       </div>
     </div>
     <div class="panel"><div class="tbl-wrap"><table>
-      <thead><tr><th class="l">#</th><th class="l hide-sm"></th><th class="l">Quarterback</th><th>${valLabel}</th><th class="hide-sm">${M.short} trend</th>
-        <th class="hide-sm">${by === 'season' ? `${M.short} last 3` : `${M.short} season`}</th>${by === 'power' ? '<th class="hide-sm">QER last 3</th>' : ''}
-        ${others.map(k => `<th class="${['epa', 'epy'].includes(k) ? 'hide-sm' : ''}">${METRICS[k].short}</th>`).join('')}<th class="hide-sm">Rec</th></tr></thead>
+      <thead><tr><th class="l">#</th><th class="l hide-sm"></th><th class="l">Quarterback</th><th>${valLabel()}</th><th class="hide-sm">${(metric === 'rec' ? METRICS.qer : M).short} trend</th>
+        ${metric === 'rec' ? `<th class="hide-sm">QER · ${winLabel}</th>` : `<th class="hide-sm">${by === 'season' ? `${M.short} last ${N}` : `${M.short} season`}</th>`}${by === 'power' ? `<th class="hide-sm">QER last ${N}</th>` : ''}
+        ${others.map(k => `<th class="${['epa', 'epy'].includes(k) ? 'hide-sm' : ''}">${METRICS[k].short}</th>`).join('')}
+        ${metric === 'rec' && back ? '' : `<th class="hide-sm" title="His team's record in his last ${N} games">Rec · last ${N}</th>`}<th class="hide-sm">Rec · ${state.season}</th></tr></thead>
       <tbody>${rows.map(r => { const p = r.sn; return `<tr data-qb="${p.qb_id}" class="${r.rank === 1 ? 'top1' : ''}">
-        <td class="l rk num">${r.rank}</td><td class="l hide-sm">${moveChip(r.change, r.back)}</td>
-        <td class="l"><div class="who">${avatar(p.qb_id, p.team, 36)}<div><b>${esc(nameOf(p.qb_id))}</b><span title="${gpTitle(p)}">${p.team} · ${gpLabel(p)}</span> ${injPill(p.qb_id)}</div></div></td>
-        <td><div class="pbar"><i style="--w:${hi === lo ? 100 : Math.max(4, (scaled(r) - lo) / (hi - lo) * 100)}%"></i><b class="num">${fmtV(r.value)}</b></div></td>
+        <td class="l rk num">${r.rank}</td><td class="l hide-sm">${moveChip(r.change, r.back)}</td>${who(r)}${barCell(r, rows, metric)}
         <td class="hide-sm">${spark(r.trend)}</td>
-        <td class="num hide-sm">${fmtV(by === 'season' ? r.last3 : r.season)}</td>${by === 'power' ? `<td class="num hide-sm">${f1(p.last3_qer)}</td>` : ''}
+        ${metric === 'rec' ? `<td class="num hide-sm">${f1(metricOver('qer', r.win))}</td>` : `<td class="num hide-sm">${by === 'season' ? fmtM(metric, metricOver(metric, r.lastG)) : fmtM(metric, r.season)}</td>`}${by === 'power' ? `<td class="num hide-sm">${f1(qerN(r))}</td>` : ''}
         ${others.map(k => `<td class="num ${['epa', 'epy'].includes(k) ? 'hide-sm' : ''}">${fmtM(k, seasonOf(p, k))}</td>`).join('')}
-        <td class="num hide-sm dim">${rec(p)}</td></tr>`; }).join('')}</tbody>
-    </table></div></div>
-    ${hiddenHurt.length || hiddenFew.length ? `<p class="note">Hidden by filters: ${[...hiddenHurt.map(p => `${esc(nameOf(p.qb_id))} (injured)`), ...hiddenFew.map(p => `${esc(nameOf(p.qb_id))} (${startsOf(p)} GP)`)].join(' · ')}.</p>` : ''}
-    <p class="note">GP counts starts (10+ dropbacks); * means he also had a short appearance, which counts in his ratings by its few dropbacks. Min starts "Auto" asks for half the weeks played so far (at least 2). NEW = ranked for the first time this season (2 starts needed). BACK = returning after missing games. Other metric columns are season figures. Passer rating is on its usual 0–158.3 scale; trend lines scale it to 100. Trend shows each game's ${M.label.toLowerCase()}${metric === 'pr' ? ' (scaled to 100)' : ''}.${prov.length ? ` Provisional, too few games to rank: ${prov.map(p => `${esc(nameOf(p.qb_id))} (${p.team})`).join(' · ')}.` : ''}</p>`;
+        ${metric === 'rec' && back ? '' : `<td class="num hide-sm">${recN(r)}</td>`}<td class="num hide-sm dim">${rec(p)}</td></tr>`; }).join('')}</tbody>
+    </table></div></div>${notes}`;
 }
-function moverRow(r) {
+function moverRow(r, fmt) {
   const p = r.sn;
-  return `<div class="mover" data-qb="${p.qb_id}">${avatar(p.qb_id, p.team, 40)}<div class="nm"><b>${esc(nameOf(p.qb_id))}</b><span>No. ${r.rank} · ${f1(r.value)}</span></div>${moveChip(r.change, r.back)}</div>`;
+  return `<div class="mover" data-qb="${p.qb_id}">${avatar(p.qb_id, p.team, 40)}<div class="nm"><b>${esc(nameOf(p.qb_id))}</b><span>No. ${r.rank} · ${fmt ? fmt(r.value, r) : f1(r.value)}</span></div>${moveChip(r.change, r.back)}</div>`;
 }
 
 // ---------- week view
@@ -299,7 +432,7 @@ const pts = g => ({ a: P().w_a * g.qer_a / P().a_max, b: P().w_b * g.qer_b / P()
   d: P().w_d * g.qer_d / P().d_max, bonus: g.qer_bonus });
 function stackBar(g) {
   const p = pts(g);
-  return `<div class="stack" title="A ${f1(p.a)} · B ${f1(p.b)} · C ${f1(p.c)} · D ${f1(p.d)} · Win +${p.bonus}">${['a','b','c','d','bonus'].map(k => p[k] > 0 ? `<i style="width:${p[k]}%;background:${C[k]}"></i>` : '').join('')}</div>`;
+  return `<div class="stack" title="A ${f1(p.a)} · B ${f1(p.b)} · C ${f1(p.c)} · D ${f1(p.d)} · Win +${f1(p.bonus)}">${['a','b','c','d','bonus'].map(k => p[k] > 0 ? `<i style="width:${p[k]}%;background:${C[k]}"></i>` : '').join('')}</div>`;
 }
 // week label: regular-season weeks are numbers, playoff rounds get their names
 function weekName(w) {
@@ -356,13 +489,13 @@ function renderWeek() {
 }
 function disagree(wk) {
   const rows = wk.map(g => {
-    const dpr = g.qer - g.passer_rating / 158.3 * 100, dq = g.qbr == null ? null : g.qer - g.qbr;
+    const dpr = g.qer - g.passer_rating / 158.3 * 100, dq = qbrOf(g) == null ? null : g.qer - qbrOf(g);
     return { g, dpr, dq, d: dq == null ? dpr : (dpr + dq) / 2 };
   }).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6);
   const gap = v => v == null ? '<span class="dim">–</span>' : `<span class="chip ${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${f1(v)}</span>`;
   return `<div class="tbl-wrap"><table><thead><tr><th class="l">QB</th><th>QER</th><th>PR</th><th>QBR</th><th>vs PR</th><th>vs QBR</th><th class="l">Why</th></tr></thead><tbody>${rows.map(({ g, dpr, dq, d }) => `
     <tr data-qb="${g.qb_id}"><td class="l"><div class="who" style="min-width:0">${avatar(g.qb_id, g.team, 28)}<b>${esc(nameOf(g.qb_id))}</b></div></td>
-    <td class="num"><b>${f1(g.qer)}</b></td><td class="num">${f1(g.passer_rating)}</td><td class="num">${f1(g.qbr)}</td>
+    <td class="num"><b>${f1(g.qer)}</b></td><td class="num">${f1(g.passer_rating)}</td><td class="num">${f1(qbrOf(g))}</td>
     <td>${gap(dpr)}</td><td>${gap(dq)}</td>
     <td class="l dim" style="white-space:normal;min-width:190px;font-size:12.5px;line-height:1.4">${why(g, d)}</td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -447,7 +580,7 @@ function drawDist(W) {
 }
 function drawScatter(W) {
   const qbr = state.xm === 'qbr';
-  const xv = g => qbr ? g.qbr : g.passer_rating;
+  const xv = g => qbr ? qbrOf(g) : g.passer_rating;
   const pick = g => typeof state.sm === 'number' ? g.week === state.sm : state.sm === 'all' ? true : g.week <= W;
   const all = GAMES.filter(g => pick(g) && g.dropbacks >= 14 && xv(g) != null);
   const w = 560, h = 300, m = { l: 36, r: 12, t: 10, b: 32 };
@@ -473,7 +606,7 @@ function drawScatter(W) {
     for (const p of pts) { const dd = (p.cx - sx) ** 2 + (p.cy - sy) ** 2; if (dd < bd) { bd = dd; best = p; } }
     if (!best) { tip.hidden = true; return; }
     const g = best.g, pr = panel.getBoundingClientRect();
-    tip.innerHTML = `<b>${esc(nameOf(g.qb_id))}</b> · Wk ${g.week} ${g.home ? 'vs' : '@'} ${g.opp}<br>QER ${f1(g.qer)} · Passer ${f1(g.passer_rating)} · QBR ${f1(g.qbr)}`;
+    tip.innerHTML = `<b>${esc(nameOf(g.qb_id))}</b> · Wk ${g.week} ${g.home ? 'vs' : '@'} ${g.opp}<br>QER ${f1(g.qer)} · Passer ${f1(g.passer_rating)} · QBR ${f1(qbrOf(g))}`;
     tip.hidden = false;
     const left = Math.min(ev.clientX - pr.left + 12, pr.width - tip.offsetWidth - 8);
     tip.style.left = left + 'px'; tip.style.top = (ev.clientY - pr.top - 44) + 'px';
@@ -537,7 +670,7 @@ function matchCard(g, mm = 'power') {
   const av = sideValue(mm, ar, as), hv = sideValue(mm, hr, hs);
   const d = new Date(g.gameday + 'T12:00:00');
   const side = (id, name, team, sn, val) => `<div class="mside" ${id && !String(id).startsWith('espn:') ? `data-qb="${id}"` : ''}>${avatar(id || name, team, 56)}
-    <b>${esc(id ? nameOf(id) : name || 'TBD')}</b><span>${team}${sn && sn.power_rank ? ` · No. ${sn.power_rank}` : ''}</span>
+    <b>${esc(id ? nameOf(id) : name || 'TBD')}</b><span>${team}${sn && sn.power_rank ? ` · Power No. ${sn.power_rank}` : ''}</span>
     <div class="pw num ${val.est ? 'is-est' : ''}">${val.v == null ? '–' : f1(val.v)}<small>${val.sub}</small></div>${id && mm === 'power' && !played ? injPill(id) : ''}</div>`;
   let edge = '';
   if (av.v != null && hv.v != null) {
@@ -565,6 +698,7 @@ function renderQB() {
   const W = state.week, opts = qbOptions();
   if (!state.qb || !opts.some(o => o.qb_id === state.qb)) state.qb = opts[0].qb_id;
   const id = state.qb, sn = opts.find(o => o.qb_id === id), p = PL[id] || {}, gl = gamesThrough(id, W);
+  const N = Math.max(1, +state.qbN || 3), glN = lastTeamGames(id, sn.team, W, N, false);   // his team's last N games this season; QB page's own setting
   const team = sn.team, t = TEAM[team] || {};
   const asOf = state.season === MANIFEST.current_season ? new Date() : new Date(`${state.season}-12-31`);
   const age = p.birth_date ? Math.floor((asOf - new Date(p.birth_date)) / 3.15576e10) : null;
@@ -586,15 +720,16 @@ function renderQB() {
       <div class="panel tile hl" title="Power = his ${state.season} QER (${f1(sn.form_qer)}) blended with his starting point (${f1(sn.prior)}, from ${sn.prior_source}). With ${sn.dropbacks} dropbacks, his ${state.season} games count ${Math.round(sn.own_weight * 100)}%.">
         <small>Power rating</small><b class="num">${f1(sn.power)}</b>
         <span>${Math.round(sn.own_weight * 100)}% his ${state.season} QER (${f1(sn.form_qer)})<br>${Math.round((1 - sn.own_weight) * 100)}% ${sn.prior_source === 'last season' ? 'his adjusted ' + (state.season - 1) : 'league average'} (${f1(sn.prior)})</span></div>
-      <div class="panel cmp"><div class="tbl-wrap"><table>
-        <thead><tr><th class="l">Metric</th><th>Season</th><th>Last 3</th><th>Change</th><th>Best game</th><th class="hide-sm">By game</th></tr></thead>
+      <div class="panel cmp"><div class="controls" style="margin:0 0 10px">${lastCtrl(N, 'qlast')}</div><div class="tbl-wrap"><table>
+        <thead><tr><th class="l">Metric</th><th>Season</th><th>Last ${N}</th><th>Change</th><th>Best game</th><th class="hide-sm">By game</th></tr></thead>
         <tbody>${['qer', 'pr', 'qbr'].map(k => {
-          const mv = metricValues(sn, W, k), M = METRICS[k];
+          const mv = metricValues(sn, W, k, N, false, glN), M = METRICS[k];
           const best = Math.max(...gl.map(M.game).filter(v => v != null));
-          const d = mv.last3 == null || mv.season == null ? null : mv.last3 - mv.season;
-          const chg = sn.games <= 3 ? `<span class="dim">${sn.games} game${sn.games === 1 ? '' : 's'}</span>` : d == null ? '–' : Math.abs(d) < 1.5 ? '<span class="chip flat">steady</span>' : `<span class="chip ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${f1(Math.abs(d))}</span>`;
-          return `<tr style="cursor:default" class="${k === 'qer' ? 'hl-row' : ''}"><td class="l"><b>${M.label}</b>${M.unit ? `<span class="dim" style="font-size:12px"> ${M.unit}</span>` : ''}</td><td class="num big">${f1(mv.season)}</td><td class="num big">${f1(mv.last3)}</td><td>${chg}</td><td class="num">${isFinite(best) ? f1(best) : '–'}</td><td class="hide-sm">${spark(mv.trend, 110, 26, k === 'qer' ? C.qer : k === 'pr' ? C.pr : C.qbr)}</td></tr>`;
-        }).join('')}</tbody></table></div></div>
+          const d = mv.recent == null || mv.season == null ? null : mv.recent - mv.season;
+          const chg = sn.games <= N ? `<span class="dim">${sn.games} game${sn.games === 1 ? '' : 's'}</span>` : d == null ? '–' : Math.abs(d) < 1.5 ? '<span class="chip flat">steady</span>' : `<span class="chip ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${f1(Math.abs(d))}</span>`;
+          return `<tr style="cursor:default" class="${k === 'qer' ? 'hl-row' : ''}"><td class="l"><b>${M.label}</b>${M.unit ? `<span class="dim" style="font-size:12px"> ${M.unit}</span>` : ''}</td><td class="num big">${f1(mv.season)}</td><td class="num big">${f1(mv.recent)}</td><td>${chg}</td><td class="num">${isFinite(best) ? f1(best) : '–'}</td><td class="hide-sm">${spark(mv.trend, 110, 26, k === 'qer' ? C.qer : k === 'pr' ? C.pr : C.qbr)}</td></tr>`;
+        }).join('')}
+          <tr style="cursor:default"><td class="l"><b>Record</b><span class="dim" style="font-size:12px"> his team, games he played</span></td><td class="num big">${recOf(gl)}</td><td class="num big">${recOf(glN)}</td><td></td><td></td><td class="hide-sm"></td></tr></tbody></table></div></div>
     </div>
     <div class="qb-grid">
       <div class="panel chart-panel" id="trend-panel"><h3>Game by game</h3><p>All three on a 0–100 scale (passer rating divided by 158.3).</p>
@@ -681,6 +816,8 @@ function renderMethod() {
   const clip = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   // "40 dropbacks" or, with garbage time counted at half, "40 dropbacks (34.5 counted)"
   const dbText = g => g.qer_db != null && Math.abs(g.qer_db - g.dropbacks) > 0.01 ? `${g.dropbacks} dropbacks (${f1(g.qer_db)} counted)` : `${g.dropbacks} dropbacks`;
+  const bfmt = v => String(Math.round(v * 10) / 10);   // 4 -> "4", 2.69 -> "2.7"
+  const fl1 = r => Math.min(r.band, p.bonus_floor ?? 0);
   const work = g => {   // the whole formula, step by step, for one game
     const A = clip(aSlope * (g.cpoe + p.a_offset), 0, p.a_max);
     const t = clip((g.epy_per_db - p.b_floor) / (p.b_ceiling - p.b_floor), 0, 1), B = p.b_max * t ** p.b_exponent;
@@ -690,8 +827,12 @@ function renderMethod() {
     const D = clip(dStart * (1 - clip(cost / p.d_zero_cost, 0, 1)), 0, p.d_max);
     const pa = p.w_a * A / p.a_max, pb = p.w_b * B / p.b_max, pc = p.w_c * Cc / p.c_max, pd = p.w_d * D / p.d_max, raw = pa + pb + pc + pd;
     const bi = bands.findIndex(b => raw <= b);
-    const bonus = g.result === 'W' ? vals[bi === -1 ? vals.length - 1 : bi] : 0;
-    return { A, B, z, Cc, cost, D, pa, pb, pc, pd, raw, bonus, total: Math.min(p.final_cap, raw + bonus) };
+    const band = g.result === 'W' ? vals[bi === -1 ? vals.length - 1 : bi] : 0;
+    // v2.12: every win keeps the floor; the rest scales with his share of the team's points
+    const scaled = band > 0 && p.bonus_share_ref != null && g.win_share != null;
+    const sc = scaled ? clip(g.win_share / p.bonus_share_ref, 0, 1) : 1, fl = Math.min(band, p.bonus_floor ?? 0);
+    const bonus = scaled ? fl + (band - fl) * sc : band;
+    return { A, B, z, Cc, cost, D, pa, pb, pc, pd, raw, band, sc, scaled, bonus, total: Math.min(p.final_cap, raw + bonus) };
   };
   const seasons = MANIFEST.seasons.map(x => x.season).sort((a, b) => b - a);
   const pickers = `
@@ -715,8 +856,8 @@ function renderMethod() {
         ${step('B', 'Efficiency', C.b, `${f1(g.epy)} EPY on ${dbText(g)} = ${f2(g.epy_per_db)} EPY/DB`, `${p.b_max} × ((${f2(g.epy_per_db)} − ${p.b_floor}) ÷ (${p.b_ceiling} − ${p.b_floor}))<sup>${p.b_exponent}</sup> = ${r.B.toFixed(2)} of ${p.b_max}`, r.pb, p.w_b)}
         ${step('C', 'Scoring', C.c, `${g.scoring_drives} scoring drive${g.scoring_drives === 1 ? '' : 's'}, z = ${r.z.toFixed(3)} credit per dropback`, r.z <= cPivotZ ? `${p.c_slope} × ${r.z.toFixed(3)} = ${r.Cc.toFixed(2)} of ${p.c_max} (steep part)` : `past the pivot: ${p.c_pivot} + ${cUpper.toFixed(2)} × (${r.z.toFixed(3)} − ${cPivotZ.toFixed(3)}) = ${r.Cc.toFixed(2)} of ${p.c_max}`, r.pc, p.w_c)}
         ${step('D', 'Security', C.d, `cost ${f2(g.int_cost)} INT + ${f2(g.fumble_cost)} fumble + ${f2(g.sack_cost)} sack EPA`, `(${p.d_w_int}×INT + ${p.d_w_fumble}×fum + ${p.d_w_sack}×sack) ÷ ${f1(g.qer_db ?? g.dropbacks)} DB = ${r.cost.toFixed(3)} per DB → ${dStart} × (1 − ${r.cost.toFixed(3)} ÷ ${p.d_zero_cost}) = ${r.D.toFixed(2)} of ${p.d_max}`, r.pd, p.w_d)}
-        <tr><td class="l"><span class="dotkey" style="--c:${C.bonus}"></span><b>Win bonus</b></td><td class="l">${g.result === 'W' ? 'Won' : 'Did not win'}</td><td class="l mono">${g.result === 'W' ? `raw ${f1(r.raw)} falls in the +${r.bonus} band` : 'no bonus'}</td><td class="num"><b>+${r.bonus}</b></td></tr>
-        <tr class="total"><td class="l"><b>QER</b></td><td class="l dim">${tierOf(r.total)?.label} game · ${pctText(r.total)}</td><td class="l mono">${f1(r.raw)} + ${r.bonus}${r.raw + r.bonus > p.final_cap ? `, capped at ${p.final_cap}` : ''}</td><td class="num"><b class="big">${f1(r.total)}</b></td></tr>
+        <tr><td class="l"><span class="dotkey" style="--c:${C.bonus}"></span><b>Win bonus</b></td><td class="l">${g.result === 'W' ? 'Won' : 'Did not win'}</td><td class="l mono">${g.result === 'W' ? `raw ${f1(r.raw)} falls in the +${r.band} band${r.scaled && r.sc < 1 ? `; his drives scored ${Math.round(g.win_share * 100)}% of the team's points (typical winner ${Math.round(p.bonus_share_ref * 100)}%): ${r.band > fl1(r) ? `${fl1(r)} + (${r.band} − ${fl1(r)}) × ${r.sc.toFixed(2)} = +${f1(r.bonus)}` : `+${f1(r.bonus)}`}` : ''}` : 'no bonus'}</td><td class="num"><b>+${bfmt(r.bonus)}</b></td></tr>
+        <tr class="total"><td class="l"><b>QER</b></td><td class="l dim">${tierOf(r.total)?.label} game · ${pctText(r.total)}</td><td class="l mono">${f1(r.raw)} + ${bfmt(r.bonus)}${r.raw + r.bonus > p.final_cap ? `, capped at ${p.final_cap}` : ''}</td><td class="num"><b class="big">${f1(r.total)}</b></td></tr>
       </tbody></table></div>
       ${g.qer_db != null && g.dropbacks - g.qer_db > 0.01 ? `<p class="note">Some of his dropbacks came with the game already decided (his team's win probability under ${Math.round((p.garbage_wp_lo ?? .05) * 100)}% or over ${Math.round((p.garbage_wp_hi ?? .95) * 100)}%), so ${f1(g.qer_db)} of his ${g.dropbacks} dropbacks count. ${gtWeights(p)}</p>` : ''}
       <p class="note">${Math.abs(r.total - g.qer) < 0.15 ? `Matches his stored QER of ${f1(g.qer)}: this table recomputes it live from the formula settings.` : `Stored QER is ${f1(g.qer)}; small differences come from rounding the inputs shown here.`}</p>
@@ -726,7 +867,7 @@ function renderMethod() {
         ${season.map(({ x, r }) => `<tr data-exgame="${x.game_id}" class="${x.game_id === ex.game ? 'sel' : ''}"><td class="l">${weekName(x.week).replace('Week ', '')}</td><td class="l">${x.home ? 'vs' : '@'} ${x.opp} · ${x.result} ${x.pf}-${x.pa}</td>
           <td class="l">${bar(r.pa, p.w_a, C.a)}<span class="num">${f1(r.pa)}</span></td><td class="l">${bar(r.pb, p.w_b, C.b)}<span class="num">${f1(r.pb)}</span></td>
           <td class="l">${bar(r.pc, p.w_c, C.c)}<span class="num">${f1(r.pc)}</span></td><td class="l">${bar(r.pd, p.w_d, C.d)}<span class="num">${f1(r.pd)}</span></td>
-          <td class="num">${r.bonus ? '+' + r.bonus : '–'}</td><td class="num"><b>${f1(x.qer)}</b></td></tr>`).join('')}
+          <td class="num">${r.bonus ? '+' + bfmt(r.bonus) : '–'}</td><td class="num"><b>${f1(x.qer)}</b></td></tr>`).join('')}
         <tr class="total"><td class="l" colspan="2"><b>Season</b> (${season.length} games, weighted by dropbacks)</td>${['pa', 'pb', 'pc', 'pd'].map(k => `<td class="l num"><b>${f1(avgQER(season.map(s => ({ v: s.r[k], dropbacks: s.x.dropbacks })), 'v'))}</b></td>`).join('')}<td></td><td class="num"><b>${f1(avgQER(season.map(s => s.x)))}</b></td></tr>
       </tbody></table></div>
     </div>`;
@@ -735,7 +876,7 @@ function renderMethod() {
   const comps = [
     ['A', 'Accuracy', p.w_a, C.a, `CPOE (completion % over expected). Starts earning at CPOE −${p.a_offset}; full ${p.w_a} points at CPOE +${p.a_full_cpoe}, a straight line in between.`],
     ['B', 'Efficiency', p.w_b, C.b, `Earned passing yards (EPY) per dropback: air yards plus half the normal YAC his throw sets up. Zero at ${p.b_floor} or below (about the worst 5% of games), full ${p.w_b} at ${p.b_ceiling} (the top 0.1%), on a curve that rewards getting from bad to average most.`],
-    ['C', 'Scoring', p.w_c, C.c, `His share of each TD (${p.td_points} pts) and FG (${p.fg_points} pts) drive, per dropback. Long runs by others and receivers' extra YAC lower his share; drawn pass interference doesn't. Climbs steeply until ${f2(p.c_pivot)} of ${p.c_max}, then gently up to the top 0.1% of games.`],
+    ['C', 'Scoring', p.w_c, C.c, `His share of each TD (${p.td_points} pts) and FG (${p.fg_points} pts) drive, per dropback. Long runs by others and receivers' extra YAC lower his share; drawn pass interference and roughing-the-passer yards don't. Climbs steeply until ${f2(p.c_pivot)} of ${p.c_max}, then gently up to the top 0.1% of games.`],
     ['D', 'Security', p.w_d, C.d, `Expected points lost per dropback to interceptions (×${p.d_w_int}), fumbles (×${p.d_w_fumble}) and sacks (×${p.d_w_sack}). Full ${p.w_d} for a clean game; zero only in the worst 3% of games.`]];
   const terms = [
     ['Play-by-play', 'A record of every snap of every game: who threw, ran or caught, the yards, the result, and model outputs like EPA. Everything QER uses comes from it (nflverse, 2006 onward).'],
@@ -753,9 +894,10 @@ function renderMethod() {
     ['Scoring drive · drive EPA', 'A drive that ended in a TD or FG, and the total EPA of every play on it.'],
     ['Garbage time', `Plays run after the game is effectively decided: his team's chance of winning is under ${Math.round((p.garbage_wp_lo ?? .05) * 100)}% or over ${Math.round((p.garbage_wp_hi ?? .95) * 100)}% before the snap. ${gtWeights(p)} Late padding against a soft defense counts least; mistakes still count most of their cost; plays that built the lead count in full.`],
     ['Drawn pass interference', 'A defensive pass interference flag is logged with no passer, so it is left out of the drive totals used for scoring credit: it neither lowers nor raises the QB\'s share.'],
+    ['Roughing the passer', 'The defender\'s mistake, so only the throw\'s own value counts toward scoring credit. On a completion, the 15 penalty yards are taken out of the play\'s value for both the QB and the drive; a flag that wipes out the play is left out of the drive, like drawn pass interference.'],
     ['Scoring credit · z', `On each scoring drive, the QB's share = (his pass EPA, with YAC filtered out like EPY, + ${p.rush_lambda} × his positive rush EPA) ÷ drive EPA, capped 0–1. Credit = share × points. z = total credit ÷ dropbacks. Input to C.`],
     ['Fumble cost', `Every fumble charged to the QB costs ${p.fumble_expected_cost} EPA (the average cost of a QB fumble), whoever recovers; a lost one adds ${Math.round(p.fumble_lost_extra * 100)}% of its actual cost. Center-charged bad snaps don't count.`],
-    ['Raw score · win bonus', `A + B + C + D is the raw score (0–100). A win adds +${vals.join('/+')} for raw scores up to ${bands.join(' / ')} and above. Capped at ${p.final_cap}.`],
+    ['Raw score · win bonus', `A + B + C + D is the raw score (0–100). A win adds +${vals.join('/+')} for raw scores up to ${bands.join(' / ')} and above${p.bonus_share_ref != null ? `, in full when his scoring drives produced at least ${Math.round(p.bonus_share_ref * 100)}% of the team's points (a typical winner's share). Below that, every win still earns +${p.bonus_floor ?? 0} and the rest shrinks in proportion, so a win carried by the defense or the run game earns less` : ''}. Capped at ${p.final_cap}.`],
     ['Power rating', `A season rating built only from QER: his current-season QER blended with his own adjusted last season (league average for rookies). His dropbacks count against ${250} "starting point" dropbacks, and each week back counts 5% less.`],
     ['Percentile', 'Where a value ranks among all starts: the 5th percentile is lower than 95% of games; the top 0.1% is about 11 games since 2006.'],
     ['Passer rating', 'The NFL\'s official formula from completion %, yards, TDs and INTs per attempt. Runs 0–158.3. Doesn\'t count sacks, fumbles, rushing or game situation.'],
@@ -827,6 +969,7 @@ const fumText = g => g.fumbles ? ` · ${g.fumbles} fum${g.fumbles_lost ? ` (${g.
 
 // ---------- QER version history (newest first); details in docs/METHOD_NOTES.md
 const QER_VERSIONS = [
+  ['v2.12', 'Roughing-the-passer yards no longer count toward scoring credit. The win bonus scales with his share of the team\'s points: every win keeps +1, and the rest is full once his drives produced a typical winner\'s share (38%).', 'Roughing is the defender\'s mistake, like pass interference. A win carried by the defense or run game (Rudolph 2026 wk 12: defense scored 14 of 27) shouldn\'t earn the same bonus as a win he carried.'],
   ['v2.11', 'Garbage time depends on the side: trailing big, good plays count 0.5× and mistakes 0.75×; leading big, everything counts 0.75×.', 'Padding only helps the trailing QB; a leading QB\'s late mistakes are still mistakes and his late good plays are still earned.'],
   ['v2.10', 'Designed screens no longer cost the QB yards: a catch behind the line counts 0 air yards, not negative (he still gets half the normal YAC).', 'Screen-heavy games were graded about 1 point low for their EPA; with the fix they match EPA and winning better.'],
   ['v2.9', 'Garbage time counts half: plays with the game decided (win probability under 5% or over 95%) count 0.5× in all four components.', 'Late stat-padding in blowouts, and late mistakes with the game in hand, said little about the QB. QER now tracks winning and predicts future games better.'],
@@ -1374,14 +1517,26 @@ document.querySelector('main').addEventListener('click', e => {
   const qc = e.target.closest('[data-qb-career]'); if (qc) { const id = qc.dataset.qbCareer; const last = Math.max(...PL[id].seasons);
     state.view = 'qb'; state.qb = id; setSeason(last).then(() => window.scrollTo({ top: 0 })); return; }
   const mw = e.target.closest('[data-mweek]'); if (mw) { if (mw.dataset.mweek) { state.mweek = +mw.dataset.mweek; renderMatchups(); } return; }
-  const rb = e.target.closest('[data-rby]'), rm = e.target.closest('[data-rmetric]'), rmin = e.target.closest('[data-rmin]'), rinj = e.target.closest('[data-rinj]');
-  if (rb || rm || rmin || rinj) {
+  const rb = e.target.closest('[data-rby]'), rm = e.target.closest('[data-rmetric]'), rmin = e.target.closest('[data-rmin]'), rinj = e.target.closest('[data-rinj]'), rlast = e.target.closest('[data-rlast]');
+  const up = e.target.closest('[data-unpin]'); if (up) { PINS.clear(); renderRankings(); return; }
+  const pin = e.target.closest('tr[data-pin]');
+  if (pin && !e.target.closest('[data-qb]')) {   // row click (not the name): toggle the highlight on both sides
+    const id = pin.dataset.pin, on = !PINS.has(id); on ? PINS.add(id) : PINS.delete(id);
+    document.querySelectorAll(`#view-rankings tr[data-pin="${id}"]`).forEach(tr => tr.classList.toggle('pin-row', on));
+    const cl = document.querySelector('#view-rankings [data-unpin]');
+    if (cl) cl.textContent = `Clear highlights (${PINS.size})`; else if (PINS.size) renderRankings();
+    if (!PINS.size) renderRankings();
+    return;
+  }
+  const ql = e.target.closest('[data-qlast]'); if (ql) { state.qbN = +ql.dataset.qlast; saveQbN(); renderQB(); return; }
+  const sw = e.target.closest('[data-rswap]'); if (sw) { const a = state.rmetric; state.rmetric = state.rcmp; state.rcmp = a; if (state.rtie === state.rmetric) state.rtie = a; saveRank(); renderRankings(); return; }
+  if (rb || rm || rmin || rinj || rlast) {
     if (rb && !rb.disabled) state.rby = rb.dataset.rby;
     if (rm) { state.rmetric = rm.dataset.rmetric; if (state.rmetric !== 'qer' && state.rby === 'power') state.rby = 'season'; }
     if (rmin) state.rf.minGames = rmin.dataset.rmin === 'auto' ? 'auto' : +rmin.dataset.rmin;
     if (rinj) state.rf.hideInjured = !state.rf.hideInjured;
-    try { localStorage.setItem('qer.rank', JSON.stringify({ rby: state.rby, rmetric: state.rmetric, rf: state.rf })); } catch (e) {}
-    renderRankings(); return;
+    if (rlast) { state.rf.lastN = +rlast.dataset.rlast; state.rby = 'last3'; }   // picking a number ranks by it
+    saveRank(); renderRankings(); return;
   }
   const cm = e.target.closest('[data-cmetric]'); if (cm) { state.cmp.metric = cm.dataset.cmetric; renderCompare(); return; }
   const mmb = e.target.closest('[data-mmetric]'); if (mmb) { state.mmetric = mmb.dataset.mmetric; renderMatchups(); return; }
@@ -1392,9 +1547,11 @@ document.querySelector('main').addEventListener('click', e => {
   const q = e.target.closest('[data-qb]'); if (q && state.view !== 'qb') go('qb', q.dataset.qb);
 });
 document.querySelector('main').addEventListener('change', e => {
-  if (e.target.id === 'rmin-custom') { const v = Math.max(1, Math.min(22, +e.target.value || 1)); state.rf.minGames = v;
-    try { localStorage.setItem('qer.rank', JSON.stringify({ rby: state.rby, rmetric: state.rmetric, rf: state.rf })); } catch (err) {}
-    renderRankings(); return; }
+  if (e.target.id === 'rlast-custom') { state.rf.lastN = Math.max(1, Math.min(40, +e.target.value || 3)); state.rby = 'last3'; saveRank(); renderRankings(); return; }
+  if (e.target.id === 'qlast-custom') { state.qbN = Math.max(1, Math.min(22, +e.target.value || 3)); saveQbN(); renderQB(); return; }
+  if (e.target.id === 'rtie') { state.rtie = e.target.value; saveRank(); renderRankings(); return; }
+  if (e.target.id === 'rcmp') { state.rcmp = e.target.value; saveRank(); renderRankings(); return; }
+  if (e.target.id === 'rmin-custom') { state.rf.minGames = Math.max(0, Math.min(22, +e.target.value || 0)); saveRank(); renderRankings(); return; }
   if (e.target.matches('[data-sw]')) { const v = e.target.value; state.sm = /^\d+$/.test(v) ? +v : v; renderWeek(); }
 });
 document.querySelector('main').addEventListener('keydown', e => { if (e.key === 'Enter') { const q = e.target.closest('[data-qb]'); if (q) go('qb', q.dataset.qb); } });

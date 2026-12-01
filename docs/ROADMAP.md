@@ -40,6 +40,11 @@ Order matters, because cleaning A's inputs changes the scale A should be fit to:
 5. Garbage time.
 
 Dropped: win bonus clutch rework. The current 25/45/65/80 bands stay.
+Done in v2.12 (METHOD_NOTES section 22): the win bonus follows his share of the team's points
+(floor 1, full at a typical winner's 0.38), and roughing-the-passer yards are neutral in C.
+Possible follow-ups: other defensive penalties tacked onto completions (face mask, unnecessary
+roughness on the receiver) under the same rule; share measured only over the time he played,
+for relievers and starters who leave early.
 
 Process: one change at a time. Each gets a full explanation of what changes and whether it
 makes sense, test results, and sign-off before the next.

@@ -107,7 +107,26 @@ Backtest, v2.10 -> v2.11 (2006-2025; 2022-2025 in brackets):
 Examples: Carr 2024 wk 2 (INT + sack up big) 90.9 -> 83.8; Brady 2012 wk 12 (sharp while
 up 30) 67.9 -> 75.4; Bollinger 2008 wk 9 (17 dropbacks trailing big) 34.7 -> 22.6.
 
-QERParams.v2_2() reproduces the original workbook exactly; v2_3() to v2_10() are the
+v2.12 (default) makes two changes the user set:
+  * Roughing the passer is the defender's mistake, so only the throw's own value counts in C,
+    for the QB and the drive alike: on a completion the penalty yards' share of the EPA is
+    removed; a flag that wipes out the play is left out of the drive's EPA (as drawn DPI has
+    been since v2.8), so it no longer lowers his share.
+  * The win bonus depends on how much of the win was his. Every win keeps 1 point; the rest of
+    the band's bonus is scaled by his share of the team's points (points credited to his
+    scoring drives / points scored) relative to a typical winner's share, 0.38 (median of
+    5,493 wins, 2006-2025), and is full at or above it.
+Backtest, v2.11 -> v2.12 (2006-2025, rebuilt backtest; 2022-2025 in brackets):
+    consistency 0.506 -> 0.505 (0.476 -> 0.473); vs same-game EPA 0.875 -> 0.874;
+    vs winning 0.560 -> 0.554 (expected: the bonus is a win switch); predicting win %
+    0.381 -> 0.380, EPA 0.463 -> 0.463, own QER 0.503 -> 0.503; average start 49.0 -> 49.0.
+    Without the floor of 1: vs winning 0.550.
+Examples: Rudolph 2026 wk 12 (defense scored 14 of 27, roughing yards on a FG drive)
+74.3 -> 68.6; Cutler 2014 wk 3 (7-yard catch + 15 roughing yards) 46.3 -> 39.5; D. Carr
+2009 wk 5 (wiped-out roughing play no longer counted against his share) 60.8 -> 65.2;
+Tagovailoa 2023 wk 3 (70-20, 21% of the points) 90.7 -> 89.0; Burrow 2026 wk 12 unchanged.
+
+QERParams.v2_2() reproduces the original workbook exactly; v2_3() to v2_11() are the
 earlier versions.
 """
 from __future__ import annotations
@@ -117,9 +136,10 @@ from dataclasses import dataclass
 _A_V25 = dict(a_offset=10.0, a_full_cpoe=10.0)          # A before v2.6: CPOE -10 to +10
 _NO_GARBAGE = dict(garbage_weight=1.0, garbage_weight_leading=1.0, garbage_mistake_weight_leading=1.0,
                    garbage_mistake_weight_behind=1.0)
-_V27 = dict(dpi_rule="count", **_NO_GARBAGE)            # before v2.8 / v2.9
+_V211 = dict(rtp_rule="count", bonus_share_ref=None)   # before v2.12
+_V27 = dict(dpi_rule="count", **_NO_GARBAGE, **_V211)   # before v2.8 / v2.9
 _V210 = dict(garbage_weight_leading=0.5, garbage_mistake_weight_leading=0.5,
-             garbage_mistake_weight_behind=0.5)   # before v2.11: every decided-time play counted half
+             garbage_mistake_weight_behind=0.5, **_V211)   # before v2.11: every decided-time play counted half
 _V29 = dict(screen_air_floor=False, b_floor=2.53, b_ceiling=10.10, c_ceiling_z=1.074, **_V210)  # before v2.10
 # B and C before v2.7 (13-air-yard YAC rule)
 _YAC_V26 = dict(yac_rule="deep_half", screen_air_floor=False, b_floor=1.67, b_ceiling=9.93, c_ceiling_z=1.062)
@@ -176,6 +196,11 @@ class QERParams:
     # Win bonus (wins only), by Raw band upper limits
     bonus_bands: tuple[float, ...] = (25.0, 45.0, 65.0, 80.0)
     bonus_values: tuple[float, ...] = (1.0, 2.0, 3.0, 4.0, 5.0)
+    # v2.12: the bonus is scaled by the QB's share of his team's points (credited scoring-drive
+    # points / points scored), relative to the typical share in wins: full bonus at or above
+    # it, less below it. None: full bonus for every win (v2.11 and earlier).
+    bonus_share_ref: float | None = 0.38
+    bonus_floor: float = 1.0           # every win earns at least this; the rest of the band's bonus scales
     final_cap: float = 100.0
 
     # EPY: share of YAC credited on completions with air yards >= this
@@ -190,6 +215,9 @@ class QERParams:
     # "count": drawn DPI adds to the drive's EPA but not the QB's (v2.7 and earlier).
     # "neutral": drawn DPI is left out of the drive's EPA, so it neither helps nor hurts his share.
     dpi_rule: str = "neutral"
+    # "count": a roughing-the-passer flag's yards count in the QB's and the drive's EPA (v2.11
+    # and earlier). "neutral": only the throw's own value counts (see features._rtp_keep).
+    rtp_rule: str = "neutral"
     # Garbage time: dropbacks taken when the offense's pre-snap win probability is outside
     # [garbage_wp_lo, garbage_wp_hi] count garbage_weight as much in A-D (1.0 = no change).
     # Scoring drives are weighted by the win probability when the drive started.
@@ -259,6 +287,11 @@ class QERParams:
     def v2_10(cls) -> "QERParams":
         """v2.10: every play in decided time counted half, for both sides."""
         return cls(**_V210)
+
+    @classmethod
+    def v2_11(cls) -> "QERParams":
+        """v2.11: roughing-the-passer yards counted for the QB; full win bonus for every win."""
+        return cls(**_V211)
 
     @property
     def c_pivot_z(self) -> float:

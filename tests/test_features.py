@@ -156,3 +156,27 @@ def test_garbage_time_weight_v211():
     assert _garbage_w(pl, QERParams(), mistake).tolist() == [1.0, 0.5, 0.75, 0.75, 0.75, 1.0]
     assert _garbage_w(pl, QERParams.v2_10(), mistake).tolist() == [1.0, 0.5, 0.5, 0.5, 0.5, 1.0]
     assert _garbage_w(pl, QERParams.v2_8(), mistake).tolist() == [1.0] * 6
+
+
+def test_roughing_the_passer_is_neutral_v212():
+    """v2.12: roughing-the-passer yards count for neither the QB nor the drive."""
+    import pandas as pd
+
+    from qer.features import drive_credits
+    from qer.params import QERParams
+    base = dict(game_id="g", posteam="AAA", drive=1, qb_spike=0, fixed_drive_result="Touchdown",
+                complete_pass=1, passing_yards=10, yards_gained=10, yards_after_catch=0, air_yards=10,
+                xyac_mean_yardage=None, rusher_player_id=None, wp=0.5, penalty_yards=0)
+    # his 10-yard catch worth 2.0 EPA; a 5-yard catch + 15 roughing yards worth 2.0; a wiped-out
+    # roughing play (no passer) worth 2.0 that a teammate's 2.0-EPA run also sits beside
+    pl = pd.DataFrame([{**base, "play_id": 1, "passer_player_id": "QB", "epa": 2.0, "penalty_type": None},
+                       {**base, "play_id": 2, "passer_player_id": "QB", "epa": 2.0, "passing_yards": 5,
+                        "yards_gained": 5, "penalty_yards": 15, "penalty_type": "Roughing the Passer"},
+                       {**base, "play_id": 3, "passer_player_id": None, "epa": 2.0, "complete_pass": 0,
+                        "passing_yards": 0, "yards_gained": 0, "penalty_yards": 15,
+                        "penalty_type": "Roughing the Passer"}])
+    old = drive_credits(pl, QERParams.v2_11()).iloc[0]
+    new = drive_credits(pl, QERParams()).iloc[0]
+    assert old.qb_pass_epa == 4.0 and old.drive_epa == 6.0            # flag yards counted
+    assert new.qb_pass_epa == 2.5 and new.drive_epa == 2.5            # 2.0 + 2.0 x 5/20; wiped play out
+    assert new.share == 1.0 and abs(old.share - 2 / 3) < 1e-9

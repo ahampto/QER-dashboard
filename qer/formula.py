@@ -44,10 +44,18 @@ def component_d(int_cost, fumble_cost, sack_cost, dropbacks, p: QERParams = DEFA
     return _clip(p.d_start_eff * (1 - _clip(cost / p.d_zero_cost, 0, 1)), 0, p.d_max)
 
 
-def win_bonus(raw, won, p: QERParams = DEFAULT_PARAMS):
+def win_bonus(raw, won, p: QERParams = DEFAULT_PARAMS, share=None):
+    """Bonus for a win, by Raw band. With bonus_share_ref set, every win keeps bonus_floor and the
+    rest of the band's bonus is scaled by the QB's share of his team's points relative to a
+    typical winner's share (full bonus at or above it)."""
     raw = np.asarray(raw, float)
     idx = np.searchsorted(np.asarray(p.bonus_bands), raw, side="left")  # raw <= band -> that band
     bonus = np.asarray(p.bonus_values)[idx]
+    if p.bonus_share_ref is not None and share is not None:
+        share = np.asarray(share, float)
+        scale = np.where(np.isnan(share), 1.0, np.clip(share / p.bonus_share_ref, 0, 1))
+        floor = np.minimum(bonus, p.bonus_floor)
+        bonus = floor + (bonus - floor) * scale
     return np.where(np.asarray(won, bool), bonus, 0.0)
 
 
@@ -62,7 +70,12 @@ def score(df: pd.DataFrame, p: QERParams = DEFAULT_PARAMS) -> pd.DataFrame:
     out["qer_d"] = component_d(out["int_cost"], out["fumble_cost"], out["sack_cost"], dbq, p)
     out["qer_raw"] = (p.w_a * out.qer_a / p.a_max + p.w_b * out.qer_b / p.b_max
                       + p.w_c * out.qer_c / p.c_max + p.w_d * out.qer_d / p.d_max)
-    out["qer_bonus"] = win_bonus(out["qer_raw"], out["won"], p)
+    # QB's share of his team's points: points credited to his scoring drives / points scored
+    if "drive_credit" in out and "pf" in out:
+        pf = pd.to_numeric(out["pf"], errors="coerce")
+        out["win_share"] = (out["drive_credit"].fillna(0) / pf.where(pf > 0)).astype(float)
+    share = out["win_share"] if "win_share" in out else None
+    out["qer_bonus"] = win_bonus(out["qer_raw"], out["won"], p, share)
     # Excel ROUND is half-away-from-zero; QER is never negative, so floor(x*10+0.5) matches it
     out["qer"] = np.floor(np.minimum(p.final_cap, out.qer_raw + out.qer_bonus) * 10 + 0.5 + 1e-9) / 10
     return out

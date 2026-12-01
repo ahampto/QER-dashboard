@@ -35,13 +35,13 @@ from .params import DEFAULT_PARAMS
 
 log = logging.getLogger("qer.export")
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "site" / "data"
-QER_VERSION = "2.11"
+QER_VERSION = "2.12"
 
 GAME_COLS = ["week", "season_type", "game_id", "qb_id", "team", "opp", "home", "result", "pf", "pa",
              "qer", "qer_a", "qer_b", "qer_c", "qer_d", "qer_bonus", "passer_rating", "qbr",
              "comp", "att", "spikes", "yds", "td", "ints", "sacks", "sack_yds", "fumbles", "fumbles_lost",
              "rush_att", "rush_yds", "rush_td", "cpoe", "epy", "epy_per_db", "epa_per_db", "dropbacks", "qer_db",
-             "scoring_drives", "credit_z", "int_cost", "fumble_cost", "sack_cost", "qer_raw"]
+             "scoring_drives", "credit_z", "int_cost", "fumble_cost", "sack_cost", "qer_raw", "win_share"]
 POWER_COLS = ["week", "qb_id", "team", "games", "dropbacks", "power", "form_qer", "prior", "prior_source",
               "own_weight", "season_qer", "last3_qer", "best_qer", "starts", "season_passer_rating", "season_qbr",
               "epa_per_db", "wins", "losses", "ties", "active", "ranked", "power_rank", "rank_change",

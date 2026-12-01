@@ -586,6 +586,70 @@ The weights were set by the user. The tests confirmed they hold up.
 
 **Reproducibility.** v2.10 is kept as `QERParams.v2_10()`.
 
+## 22. Adopted: roughing the passer is neutral; the win bonus follows his share of the points (QER v2.12, November 2026)
+
+Raised by Rudolph 2026 week 12 (Pittsburgh 27, Denver 5): 9/15 for 142 yards scored 74.3,
+fourth in the week. The defense scored 14 of the 27 (a fumble return and a pick-six), and a
+roughing-the-passer flag added 15 yards to one of his completions. The two defensive TDs
+never counted for him (C only credits drives where his offense had the ball), but the flag's
+yards did, and the win bonus treated the win as his.
+
+**Change 1: roughing the passer is neutral in C.** It's the defender's mistake, like drawn
+pass interference (section 17), so only the throw's own value counts, for the QB and the
+drive alike:
+- On a completion with the flag, the penalty yards' part of the EPA is removed:
+  EPA x yards gained / (yards gained + penalty yards). Rudolph's 7-yard catch + 15 yards
+  counted +1.71 EPA; now about +0.54.
+- A flag that wipes out the play has no passer, so it never counted for the QB, but it
+  counted in the drive's total and lowered his share. It is now left out of the drive.
+- A, B and D were never affected (passing yards don't include penalty yards).
+- New raw column: `penalty_yards` in `plays`.
+
+Effect: 836 of 11,656 starts (10+ dropbacks) move, 514 up and 322 down, up to about 6 points
+(Cutler 2014 wk 3, a 7-yard catch + 15 on a TD drive: 46.3 -> 39.9; D. Carr 2009 wk 5, a
+wiped-out flag on a TD drive: 60.8 -> 66.6). Guardrails unchanged to within 0.001.
+
+**Change 2: the win bonus follows his share of the team's points.**
+- Share = points credited to his scoring drives (the same credit C uses) / points scored.
+- A typical winner's share is 0.38 (median of 5,493 wins, 2006-2025).
+- Every win keeps 1 point (the user's floor: a win should always earn something). The rest
+  of the band's bonus scales with share / 0.38 and is full at or above it:
+  bonus = 1 + (band bonus - 1) x min(1, share / 0.38).
+- The 25/45/65/80 bands are unchanged.
+
+Effect: 2,521 of 5,670 wins lose some bonus, 0.5 on average and 2 at most. Defense- and
+run-game-driven wins earn less; wins the QB carried keep the full bonus:
+
+| Start | Share | Bonus | QER v2.11 -> v2.12 |
+|---|---|---|---|
+| Rudolph 2026 wk 12 | 0.21 | 4 -> 2.7 | 74.3 -> 68.6 (with change 1) |
+| Tagovailoa 2023 wk 3 (70-20) | 0.21 | 5 -> 3.2 | 90.7 -> 89.0 |
+| Caleb Williams 2024 wk 1 (defensive and special-teams TDs) | 0.00 | 1 -> 1 | 18.0 -> 18.0 |
+| Burrow 2026 wk 12 | 0.75 | 4 -> 4 | 72.2 -> 72.2 |
+
+**Backtest** (2006-2025, 10+ dropbacks; 2022-2025 in brackets). The backtest script was
+rebuilt in this session, so its v2.11 baseline differs slightly from section 21's; compare
+across this table only.
+
+| Measure | v2.11 | Change 1 | v2.12 (both, floor 1) | Both, no floor |
+|---|---|---|---|---|
+| Consistency | 0.506 (0.476) | 0.505 (0.475) | 0.505 (0.473) | 0.504 (0.471) |
+| vs same-game EPA | 0.875 | 0.874 | 0.874 | 0.873 |
+| vs winning | 0.560 (0.534) | 0.560 (0.534) | 0.554 (0.529) | 0.550 (0.524) |
+| Predicting win % / EPA / own QER | 0.381 / 0.463 / 0.503 | 0.381 / 0.464 / 0.503 | 0.380 / 0.463 / 0.503 | 0.379 / 0.463 / 0.503 |
+| Average start | 49.0 | 49.1 | 49.0 | 48.9 |
+
+The drop in match with winning is mechanical: the bonus is a win switch, so giving some
+winners less can only make QER track wins a little less. The user judged the football logic
+(a win carried by others isn't his) worth that cost; the floor of 1 cuts it by about 40%.
+Scaling by share directly (no 0.38 reference) cost more (vs winning 0.527) and was not used.
+
+**Edge case.** A reliever, or a starter who left early, has a smaller share of the final
+score by definition (Barkley 2020 wk 17, 13 dropbacks in relief: bonus 4 -> 1.9, QER 71.6 -> 69.6).
+
+**Reproducibility.** v2.11 is kept as `QERParams.v2_11()`; the settings are `rtp_rule`,
+`bonus_share_ref` and `bonus_floor`.
+
 ## Version summary
 
 | Version | Change | Average start, 2006-2025 |
@@ -597,6 +661,7 @@ The weights were set by the user. The tests confirmed they hold up.
 | v2.9 | Garbage time counts half | 49.2 |
 | v2.10 | Catches behind the line count 0 air yards | 48.9 |
 | v2.11 | Garbage time by side: trailing plays 0.5 / mistakes 0.75; leading everything 0.75 | 48.5 |
+| v2.12 | Roughing the passer neutral in C; win bonus follows his share of the points (floor 1) | 48.4 |
 
 From v2.5 to v2.9 the average start moves 3.5 points; 90% of starts move 7.1 or less.
 The site's "QER versions" table on How QER Works shows this history.
