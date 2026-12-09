@@ -347,7 +347,7 @@ function renderRankings() {
     const ra = otherRank(rows), rb = otherRank(brows);
     const table = (list, m, other, om) => `
       <div class="panel cmp-side" style="padding:16px 16px 6px"><h3 style="margin:0 0 4px">${METRICS[m].label}</h3><p class="dim" style="margin:0 0 10px;font-size:13px">${blurbFor(m)}</p>
-        <div class="tbl-wrap"><table>
+        <div class="tbl-wrap"><table class="rank-table">
         <thead><tr><th class="l">#</th><th class="l">Quarterback</th><th>${valLabel(m)}</th><th title="Where he ranks by ${METRICS[om].label}">${METRICS[om].short} #</th></tr></thead>
         <tbody>${list.map(r => { const o = other.get(r.sn.qb_id), d = o == null ? null : o - r.rank;
           return `<tr data-pin="${r.sn.qb_id}" style="cursor:pointer" title="Click to highlight on both sides; click the name for his page" class="${r.rank === 1 ? 'top1' : ''}${PINS.has(r.sn.qb_id) ? ' pin-row' : ''}"><td class="l rk num">${r.rank}</td>${who(r, true)}<td class="num"><b style="font:600 18px/1 var(--f-display)">${fmtV(r.value, r, m)}</b></td>
@@ -407,7 +407,7 @@ function renderRankings() {
         ${down.length ? '<div class="divider"></div>' + down.map(r => moverRow(r, fmtV)).join('') : ''}
       </div>
     </div>
-    <div class="panel"><div class="tbl-wrap"><table>
+    <div class="panel"><div class="tbl-wrap"><table class="rank-table">
       <thead><tr><th class="l">#</th><th class="l hide-sm"></th><th class="l">Quarterback</th><th>${valLabel()}</th><th class="hide-sm">${(metric === 'rec' ? METRICS.qer : M).short} trend</th>
         ${metric === 'rec' ? `<th class="hide-sm">QER · ${winLabel}</th>` : `<th class="hide-sm">${by === 'season' ? `${M.short} last ${N}` : `${M.short} season`}</th>`}${by === 'power' ? `<th class="hide-sm">QER last ${N}</th>` : ''}
         ${others.map(k => `<th class="${['epa', 'epy'].includes(k) ? 'hide-sm' : ''}">${METRICS[k].short}</th>`).join('')}

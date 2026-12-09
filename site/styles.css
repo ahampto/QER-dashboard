@@ -404,3 +404,10 @@ tr.pin-row td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
   border: 1px dashed var(--ink-3); border-radius: 4px; padding: 2px 5px; margin-right: 4px; }
 .stack.est-bar { background: repeating-linear-gradient(45deg, var(--surface-2) 0 6px, transparent 6px 12px); }
 .mside .pw.is-est { font-style: italic; }
+
+/* rankings table: let headers and the player line wrap so every column fits without sideways scrolling */
+.rank-table th { white-space: normal; line-height: 1.35; vertical-align: bottom; }
+.rank-table th, .rank-table td { padding-left: 9px; padding-right: 9px; }
+.rank-table td.l { white-space: normal; }
+.rank-table .who { min-width: 180px; }
+.rank-table .pbar i { width: 64px; }
