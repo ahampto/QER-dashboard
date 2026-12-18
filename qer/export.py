@@ -96,8 +96,16 @@ def qer_baseline(games: pd.DataFrame, current: int | None) -> dict | None:
     if g.empty:
         return None
     q = g.qer.quantile([i / 100 for i in range(101)]).round(2).tolist()
+    # the "What's a good QER?" bands: share of starts, how often the team won, average EPA per dropback
+    tiers = {}
+    for lo, hi in [(80, 101), (65, 80), (55, 65), (45, 55), (35, 45), (20, 35), (0, 20)]:
+        t = g[(g.qer >= lo) & (g.qer < hi)]
+        epa = (t.epa_per_db if "epa_per_db" in t else t.total_epa / t.dropbacks)
+        tiers[str(lo)] = {"share": round(len(t) / len(g), 3), "win": round(float(t.won.mean()), 3) if len(t) else None,
+                          "epa": round(float(epa.mean()), 2) if len(t) else None}
     return {"seasons": [int(g.season.min()), int(g.season.max())], "starts": int(len(g)),
-            "mean": round(float(g.qer.mean()), 1), "median": round(float(g.qer.median()), 1), "quantiles": q}
+            "mean": round(float(g.qer.mean()), 1), "median": round(float(g.qer.median()), 1), "quantiles": q,
+            "tiers": tiers}
 
 
 def export(engine, out: Path = DEFAULT_OUT, seasons: list[int] | None = None) -> dict:

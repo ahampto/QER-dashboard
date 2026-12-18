@@ -308,8 +308,8 @@ function renderRankings() {
   const shown = new Set(rows.map(r => r.sn.qb_id)), hurtIds = new Set(hiddenHurt.map(p => p.qb_id));
   const hiddenFew = s.filter(p => p.ranked && !shown.has(p.qb_id) && !hurtIds.has(p.qb_id));
   const M = METRICS[metric], B = cmp ? METRICS[cmp] : null;
-  const tieTxt = m => state.rtie && state.rtie !== m ? ` Ties are broken by ${METRICS[state.rtie].label} over the same games.` : '';
-  const winWords = by === 'season' ? `${state.season} season average, through week ${W}` : `his team's last ${N} game${N === 1 ? '' : 's'} counting back from week ${W} (byes skipped${W < N + 2 ? `, reaching into ${state.season - 1}` : ''}); only the games he played count`;
+  const tieTxt = m => state.rtie && state.rtie !== m ? ` Ties broken by ${METRICS[state.rtie].label}.` : '';
+  const winWords = by === 'season' ? `${state.season} season, through week ${W}` : `his team's last ${N} game${N === 1 ? '' : 's'} through week ${W}`;
   const controls = `
       <div class="controls"><div><span class="eyebrow">Rank by</span>${seg('rby', BY(), by, metric === 'qer' && !cmp ? [] : ['power'], cmp ? 'Power has no second metric to compare' : 'Power is built from QER only')}</div>
         <div><span class="eyebrow">Metric</span>${seg('rmetric', METRIC_OPTS, metric)}</div>
@@ -336,10 +336,10 @@ function renderRankings() {
   const barCell = (r, list, m) => { const Mm = METRICS[m], sc = x => by === 'power' ? x.value : Mm.scale(x.value);
     const v = list.map(sc), lo = Math.min(...v), hi = Math.max(...v);
     return `<td><div class="pbar"><i style="--w:${hi === lo ? 100 : Math.max(4, (sc(r) - lo) / (hi - lo) * 100)}%"></i><b class="num">${fmtV(r.value, r, m)}</b></div></td>`; };
-  const blurbFor = (m) => m === 'rec' ? `Ranked by his team's record in the games he played: ${winWords}.${tieTxt(m)}` : `Ranked by ${METRICS[m].label}: ${winWords}.${tieTxt(m)} No adjustment for sample size.`;
+  const blurbFor = (m) => m === 'rec' ? `Team record in his games, ${winWords}.${tieTxt(m)}` : `${METRICS[m].label}, ${winWords}.${tieTxt(m)}`;
   const notes = `
     ${hiddenHurt.length || hiddenFew.length ? `<p class="note">Hidden by filters: ${[...hiddenHurt.map(p => `${esc(nameOf(p.qb_id))} (injured)`), ...hiddenFew.map(p => `${esc(nameOf(p.qb_id))} (${startsOf(p) >= need ? `didn't play in ${p.team}'s last ${N}` : `${startsOf(p)} GP`})`)].join(' · ')}.</p>` : ''}
-    <p class="note">Last games counts back from week ${W}: his team's last ${N} games (byes skipped), averaged over the ones he played, weighted by dropbacks like the season average. A QB who missed some of them shows "played 2 of last ${N}" and is ranked on those games. Early in the season the ${N} games reach into ${state.season - 1} (playoffs included), and the team line shows every team in those games. Min starts always counts ${state.season} starts; set it to 0 to also list QBs who haven't played this season. Records are his team's record in the games he played: "Rec · last ${N}" for those games, "Rec · ${state.season}" for this season.${state.rtie ? ` Ties are broken by ${METRICS[state.rtie].label} over the same games.` : ''} GP counts ${state.season} starts (10+ dropbacks); * means he also had a short appearance. Min starts "Auto" asks for half the weeks played so far (at least 2). NEW = ranked for the first time this season. BACK = returning after missing games. Other metric columns are ${state.season} season figures. Passer rating is on its usual 0–158.3 scale; trend lines scale it to 100.${prov.length ? ` Provisional, too few games to rank: ${prov.map(p => `${esc(nameOf(p.qb_id))} (${p.team})`).join(' · ')}.` : ''}</p>`;
+    <p class="note">Last ${N} = his team's last ${N} games through week ${W}, byes skipped (into ${state.season - 1} early in the season); only games he played count. Min starts counts ${state.season} starts. GP = starts (10+ dropbacks); * = he also had a short appearance.${prov.length ? ` Too few games to rank: ${prov.map(p => `${esc(nameOf(p.qb_id))} (${p.team})`).join(' · ')}.` : ''}</p>`;
 
   // ---- side by side: two full rankings over the same games and filters
   if (cmp) {
@@ -356,7 +356,7 @@ function renderRankings() {
     $('#view-rankings').innerHTML = `
       <div class="sec-head"><div><div class="eyebrow">${BY()[by]} · ${M.label} and ${B.label} · through week ${W}</div>
         <h2>${M.label} and ${B.label}, side by side</h2>
-        <p>Two rankings over the same games and filters. The "#" column on each side shows where he ranks on the other side (in brackets, how many places apart). Click a row to highlight that QB on both sides (click again to clear; you can pick several), or click his name to open his page.${PINS.size ? ` <button data-unpin="1" style="${selStyle};height:28px;padding:0 10px;cursor:pointer">Clear highlights (${PINS.size})</button>` : ''}</p></div>
+        <p>Same games and filters on both sides. "#" shows where he ranks on the other side. Click a row to highlight him on both sides; click his name for his page.${PINS.size ? ` <button data-unpin="1" style="${selStyle};height:28px;padding:0 10px;cursor:pointer">Clear highlights (${PINS.size})</button>` : ''}</p></div>
         ${controls}</div>
       <div class="cmp-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:16px;align-items:start">
         ${table(rows, metric, rb, cmp)}${table(brows, cmp, ra, metric)}
@@ -626,11 +626,18 @@ function qbForName(name, team) {
 }
 function latestSnap(id) { const lim = Math.max(1, (state.mweek ?? state.week) - 1); const s = POWER.filter(p => p.qb_id === id && p.week <= lim); return s[s.length - 1]; }
 const MMETRIC = {
-  power: { label: 'Power rating', short: 'PWR', span: 15 },
-  qer: { label: 'QER', short: 'QER', span: 15 },
-  pr: { label: 'Passer rating', short: 'RTG', span: 25 },
-  qbr: { label: 'QBR', short: 'QBR', span: 15 },
+  power: { label: 'Power rating', short: 'PWR', span: 15, rankLabel: 'Power', key: 'power' },
+  qer: { label: 'QER', short: 'QER', span: 15, rankLabel: 'QER', key: 'season_qer' },
+  pr: { label: 'Passer rating', short: 'RTG', span: 25, rankLabel: 'Passer', key: 'season_passer_rating' },
+  qbr: { label: 'QBR', short: 'QBR', span: 15, rankLabel: 'QBR', key: 'season_qbr' },
 };
+// his rank by the selected metric among ranked QBs that week (power: the power rank)
+function mRank(sn, mm) {
+  if (!sn || !sn.ranked) return null;
+  if (mm === 'power') return sn.power_rank || null;
+  const k = MMETRIC[mm].key; if (sn[k] == null) return null;
+  return 1 + POWER.filter(p => p.week === sn.week && p.ranked && p[k] != null && p[k] > sn[k]).length;
+}
 function renderMatchups() {
   const allWeeks = [...new Set(SCHED.map(g => g.week))].sort((a, b) => a - b);
   const open = SCHED.filter(g => g.home_score == null).map(g => g.week);
@@ -670,7 +677,7 @@ function matchCard(g, mm = 'power') {
   const av = sideValue(mm, ar, as), hv = sideValue(mm, hr, hs);
   const d = new Date(g.gameday + 'T12:00:00');
   const side = (id, name, team, sn, val) => `<div class="mside" ${id && !String(id).startsWith('espn:') ? `data-qb="${id}"` : ''}>${avatar(id || name, team, 56)}
-    <b>${esc(id ? nameOf(id) : name || 'TBD')}</b><span>${team}${sn && sn.power_rank ? ` · Power No. ${sn.power_rank}` : ''}</span>
+    <b>${esc(id ? nameOf(id) : name || 'TBD')}</b><span>${team}${mRank(sn, mm) ? ` · ${MMETRIC[mm].rankLabel} No. ${mRank(sn, mm)}` : ''}</span>
     <div class="pw num ${val.est ? 'is-est' : ''}">${val.v == null ? '–' : f1(val.v)}<small>${val.sub}</small></div>${id && mm === 'power' && !played ? injPill(id) : ''}</div>`;
   let edge = '';
   if (av.v != null && hv.v != null) {
@@ -904,15 +911,14 @@ function renderMethod() {
     ['ESPN QBR', 'ESPN\'s 0–100 rating built on EPA, weighted toward high-pressure moments, with rushing included. Published for each team\'s main QB in a game.']];
   $('#view-method').innerHTML = `
     <div class="sec-head"><div><div class="eyebrow">QER v${esc(MANIFEST.qer_version)}</div><h2>How QER works</h2>
-      <p>Each game gets a score from 0 to 100, built from four parts worth ${p.w_a}, ${p.w_b}, ${p.w_c} and ${p.w_d} points. A win adds 1 to 5 more depending on how good the game already was. Plays run after the game is decided (win probability under ${Math.round((p.garbage_wp_lo ?? .05) * 100)}% or over ${Math.round((p.garbage_wp_hi ?? .95) * 100)}%) count less: see Garbage time in the glossary.</p></div></div>
+      <p>Every start gets a 0–100 score from four parts: accuracy (${p.w_a}), efficiency (${p.w_b}), scoring (${p.w_c}) and ball security (${p.w_d}). A win adds up to 5 more, scaled by how much of the scoring was his. Plays after the game is decided count less.</p></div></div>
     <div class="comp-grid">${comps.map(([k, n, w, c, d]) => `<div class="panel comp" style="--c:${c}"><b>${w}<small>pts</small></b><h4>${k} · ${n}</h4><p>${d}</p></div>`).join('')}</div>
 
     <div class="sec-head" style="margin-top:28px"><div><div class="eyebrow">Reading a score</div><h2>What's a good QER?</h2>
-      <p>Bands from every start from ${MANIFEST.qer_baseline?.seasons?.[0] ?? 2006} to ${MANIFEST.qer_baseline?.seasons?.[1] ?? 2025} (14+ dropbacks). The average start is ${f1(MANIFEST.qer_baseline?.mean)} and the median ${f1(MANIFEST.qer_baseline?.median)}.</p></div></div>
+      <p>Every start from ${MANIFEST.qer_baseline?.seasons?.[0] ?? 2006} to ${MANIFEST.qer_baseline?.seasons?.[1] ?? 2025} with 14+ dropbacks, scored with the current version. Average ${f1(MANIFEST.qer_baseline?.mean)}, median ${f1(MANIFEST.qer_baseline?.median)}.</p></div></div>
     <div class="panel"><div class="tbl-wrap"><table>
       <thead><tr><th class="l">QER</th><th class="l">Game</th><th>Share of starts</th><th>Team won</th><th>Avg EPA / dropback</th></tr></thead>
-      <tbody>${QER_TIERS.map(t => `<tr style="cursor:default"><td class="l num"><b>${t.lo}${t.hi < 100 ? '–' + t.hi : '+'}</b></td><td class="l"><b style="color:${t.c}">${t.label}</b></td><td class="num">${pctShare(t)}</td><td class="num">${t.win}%</td><td class="num">${t.epa > 0 ? '+' : ''}${t.epa.toFixed(2)}</td></tr>`).join('')}</tbody></table></div></div>
-    <p class="note">Share of starts is computed live from the current version's percentiles; win % and EPA are from the 2006–2025 backtest.</p>
+      <tbody>${QER_TIERS.map(t => `<tr style="cursor:default"><td class="l num"><b>${t.lo}${t.hi < 100 ? '–' + t.hi : '+'}</b></td><td class="l"><b style="color:${t.c}">${t.label}</b></td><td class="num">${tierStat(t).share}</td><td class="num">${tierStat(t).win}</td><td class="num">${tierStat(t).epa}</td></tr>`).join('')}</tbody></table></div></div>
 
     <div class="sec-head" style="margin-top:28px"><div><div class="eyebrow">Worked example</div><h2>Any game, step by step</h2>
       <p>Pick a season, a quarterback and a game. Every number below is computed in your browser from the same settings the pipeline used.</p></div></div>
@@ -958,6 +964,9 @@ const QER_TIERS = [
   { lo: 20, hi: 34, label: 'Bad', c: '#e2672f', win: 13, epa: -0.29 },
   { lo: 0, hi: 19, label: 'Awful', c: '#ff6b6b', win: 7, epa: -0.59 },
 ];
+// share of starts, team win % and EPA/dropback for a band, from the export (falls back to the stored values)
+const tierStat = t => { const d = MANIFEST.qer_baseline?.tiers?.[String(t.lo)], pc = v => Math.round(v * 100) + '%', sg = v => (v > 0 ? '+' : '') + v.toFixed(2);
+  return d ? { share: pc(d.share), win: d.win == null ? '–' : pc(d.win), epa: d.epa == null ? '–' : sg(d.epa) } : { share: pctShare(t), win: t.win + '%', epa: sg(t.epa) }; };
 const pctShare = t => { const a = pctBelow(t.lo), b = t.hi >= 100 ? 100 : pctBelow(t.hi + 1); return a == null ? '–' : Math.round(b - a) + '%'; };
 const tierOf = v => v == null ? null : QER_TIERS.find(t => v >= t.lo) || QER_TIERS[QER_TIERS.length - 1];
 
@@ -988,9 +997,9 @@ function estimateSection() {
   if (ELOG === undefined) { ELOG = null; getJSON('data/estimate_log.json').then(d => { ELOG = d; if (state.view === 'method') renderMethod(); }).catch(() => {}); }
   const L = ELOG, M = LIVE_MODEL;
   const head = `<div class="sec-head" style="margin-top:28px"><div><div class="eyebrow">Live estimate</div><h2>Estimating QER during a game</h2>
-    <p>The official QER needs play-by-play EPA and CPOE, which arrive after the game. Until then the site estimates it from the box score.</p></div></div>
-    <div class="prose"><p><b>How it's built.</b> A linear model (least squares) fitted on ${M?.n_games?.toLocaleString() ?? 'every'} starts since 2006 learns how per-dropback box-score numbers line up with each game's official QER: completion %, yards per attempt, TD, INT and sack rates, passer rating, rushing, fumbles lost and the score. A second version also uses ESPN's QBR and takes over once ESPN posts it. Rates are used rather than totals, so the estimate is on the full-game scale at any point in a game ("on pace for"). Each season back counts ${M?.season_decay ?? 0.9}× as much as the one after it, so recent football weighs a little more. The model is refit every morning, so it learns from each new week.</p>
-    <p><b>How it's checked.</b> For every week below, the model was refit on <i>only</i> the games before that week, then used on that week's final box scores and compared with the official QER: what it would have shown at the final whistle.</p></div>`;
+    <p>The official QER needs play-by-play data, which usually posts the same night. Until then the site estimates it from the box score.</p></div></div>
+    <div class="prose"><p>A linear model fitted on ${M?.n_games?.toLocaleString() ?? 'past'} starts since 2006 maps box-score rates (completion %, yards per attempt, TD, INT and sack rates, rushing, fumbles, score) to QER. Once ESPN's QBR posts, a second version adds it. The model is refit every morning.</p>
+    <p>To check it, each week below was estimated with a model fitted only on earlier games, then compared with the official QER.</p></div>`;
   if (!L || !L.box) return head;
   const rows = L.log.rows.map(r => Object.fromEntries(L.log.cols.map((c, i) => [c, r[i]])));
   const worst = rows.slice().sort((a, b) => Math.abs(b.miss_box) - Math.abs(a.miss_box)).slice(0, 8);
@@ -1000,7 +1009,7 @@ function estimateSection() {
       <thead><tr><th class="l">${L.season}</th><th>Starts</th><th>Avg miss</th><th>Within 6</th><th>Within 10</th><th>Avg miss with QBR</th></tr></thead>
       <tbody>${L.weeks.map(w => `<tr style="cursor:default"><td class="l">${weekName(w.week)}</td><td class="num">${w.starts}</td><td class="num">${f1(w.avg_miss)}</td><td class="num">${pct(w.within_6)}</td><td class="num">${pct(w.within_10)}</td><td class="num">${w.avg_miss_qbr == null ? '–' : f1(w.avg_miss_qbr)}</td></tr>`).join('')}
         <tr class="total"><td class="l"><b>Season</b></td><td class="num"><b>${L.box.starts}</b></td><td class="num"><b>${f1(L.box.avg_miss)}</b></td><td class="num"><b>${pct(L.box.within_6)}</b></td><td class="num"><b>${pct(L.box.within_10)}</b></td><td class="num"><b>${L.with_qbr ? f1(L.with_qbr.avg_miss) : '–'}</b></td></tr></tbody></table></div></div>
-    <p class="note">Starts with 14+ dropbacks. "Avg miss" is how far the estimate landed from the official QER, in points. QBR column: starts where ESPN's QBR was available.</p>
+    <p class="note">Starts with 14+ dropbacks. Miss = points between the estimate and the official QER.</p>
     <div class="sec-head" style="margin-top:16px"><div><h3>Biggest misses this season</h3><p>Where the box score and the play-by-play told different stories.</p></div></div>
     <div class="panel"><div class="tbl-wrap"><table>
       <thead><tr><th class="l">QB</th><th class="l">Game</th><th>Estimate</th><th>Official</th><th>Miss</th></tr></thead>
