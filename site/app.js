@@ -88,11 +88,11 @@ function spark(vals, w = 96, h = 26, color = C.qer) {
     <circle cx="${x(last)}" cy="${y(vals[last])}" r="2.8" fill="${color}"/></svg>`;
 }
 
-// ---------- scoreboard strip (current season, current week) with live scores
+// ---------- scoreboard strip (current season; this week with live scores, earlier weeks with finals)
 // Live scores come straight from ESPN's public scoreboard feed in the visitor's browser.
 // If it can't be reached, the strip falls back to the schedule from our data.
 const ESPN_FIX = { WSH: 'WAS', LAR: 'LA' };
-let LIVE = {}, liveTimer = null;
+let LIVE = {}, liveTimer = null, STRIP_WK = null;   // STRIP_WK: week shown in the strip (null = this week)
 async function pollLive() {
   try {
     const r = await fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
@@ -119,18 +119,24 @@ function renderStrip() {
   if (!CURRENT) return;
   const sched = CURRENT.schedule;
   const open = sched.filter(g => g.home_score == null).map(g => g.week);
-  const wk = open.length ? Math.min(...open) : Math.max(...sched.map(g => g.week));
-  $('#strip-title').textContent = `${CURRENT.season} · Week ${wk}`;
+  const thisWk = open.length ? Math.min(...open) : Math.max(...sched.map(g => g.week));
+  const weeks = [...new Set(sched.map(g => g.week))].sort((a, b) => a - b);
+  const wk = STRIP_WK != null && weeks.includes(STRIP_WK) ? STRIP_WK : thisWk, i = weeks.indexOf(wk);
+  const isNow = wk === thisWk;
+  $('#strip-title').innerHTML = `<span class="strip-nav"><button data-strip="${weeks[i - 1] ?? ''}" ${i <= 0 ? 'disabled' : ''} aria-label="Previous week">‹</button>${CURRENT.season} · Week ${wk}<button data-strip="${weeks[i + 1] ?? ''}" ${i >= weeks.length - 1 ? 'disabled' : ''} aria-label="Next week">›</button></span>`;
+  $('#strip-sub').textContent = isNow ? (Object.keys(LIVE).length ? 'Live scores · ESPN' : 'Scores · schedule') : 'Final scores';
   const games = sched.filter(g => g.week === wk).sort((a, b) => (a.gameday + a.gametime).localeCompare(b.gameday + b.gametime));
   $('#scores').innerHTML = games.map(g => {
-    const lv = LIVE[`${g.away_team}@${g.home_team}`];
+    // live data only for this week (the same two teams can meet twice in a season);
+    // earlier weeks open the game from its ESPN id in the schedule
+    const lv = isNow ? LIVE[`${g.away_team}@${g.home_team}`] : (g.espn ? { id: g.espn, state: 'post', as: g.away_score, hs: g.home_score } : null);
     const live = lv && lv.state === 'in', post = (lv && lv.state === 'post') || g.home_score != null;
     const as = lv && lv.state !== 'pre' ? lv.as : g.away_score, hs = lv && lv.state !== 'pre' ? lv.hs : g.home_score;
     const showScore = live || post;
     const row = (t, sc, lost) => `<div class="row ${lost ? 'lost' : ''}"><span class="t"><i style="--tc:${teamColor(t)}"></i>${t}</span>${showScore ? `<span class="s num">${sc ?? ''}</span>` : ''}</div>`;
     const d = new Date(g.gameday + 'T12:00:00');
     const when = live ? `<span class="live-dot"></span>${esc(lv.detail)}` : post ? 'Final' : `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${fmtTime(g.gametime)} ET`;
-    return `<div class="sc ${live ? 'is-live' : ''} ${lv ? 'clickable' : ''}" ${lv ? `data-live-game="${lv.id}" data-away="${g.away_team}" data-home="${g.home_team}" role="button" tabindex="0" title="Live QB stats and QER estimate"` : ''}>${row(g.away_team, as, post && +as < +hs)}${row(g.home_team, hs, post && +hs < +as)}<div class="st ${post ? 'final' : ''} ${live ? 'live' : ''}">${when}</div></div>`;
+    return `<div class="sc ${live ? 'is-live' : ''} ${lv ? 'clickable' : ''}" ${lv ? `data-live-game="${lv.id}" data-away="${g.away_team}" data-home="${g.home_team}" role="button" tabindex="0" title="${isNow ? 'Live QB stats and QER estimate' : 'QB stats and QER'}"` : ''}>${row(g.away_team, as, post && +as < +hs)}${row(g.home_team, hs, post && +hs < +as)}<div class="st ${post ? 'final' : ''} ${live ? 'live' : ''}">${when}</div></div>`;
   }).join('');
 }
 function fmtTime(t) { if (!t) return ''; let [h, m] = t.split(':').map(Number); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(m).padStart(2, '0')} ${ap}`; }
@@ -1415,7 +1421,6 @@ async function openLiveGame(id, away, home) {
       // once the game is final and the pipeline has run, show the real numbers instead
       const official = status?.state === 'post' && meta.season ? await officialRows(id, meta.season) : [];
       for (const q of qbs) q.off = official.length ? matchOfficial(q, official) : null;
-      const anyOfficial = qbs.some(q => q.off);
       if (modal.hidden) return;
       const isLive = status?.state === 'in';
       const main = [away, home].map(t => qbs.find(q => q.team === t)).filter(Boolean);
@@ -1436,7 +1441,7 @@ async function openLiveGame(id, away, home) {
                 : `<div><small>ESPN QBR</small><b class="num">${q.qbr == null ? '–' : f1(q.qbr)}</b><span>${q.qbr == null ? 'not posted yet' : isLive ? 'live, 0–100' : 'ESPN final, 0–100'}</span></div>`}
             </div></div>`; }).join('')}</div>
         ${others.length ? `<p class="note">Also threw: ${others.map(q => `${esc(q.name)} (${q.team}) ${q.comp}/${q.att}, ${q.yds} yds`).join(' · ')}</p>` : ''}
-        <p class="note">${anyOfficial ? 'Official numbers from the overnight play-by-play run replace the estimates once they post (the estimate is kept for comparison). ' : ''}The QER estimate comes from the live box score (completion %, yards per attempt, TD/INT/sack rates, passer rating, rushing, fumbles, score), plus ESPN's live QBR when it has posted, using models fitted on ${LIVE_MODEL?.n_games?.toLocaleString() ?? 'every'} starts since 2006. The official QER, built from play-by-play EPA and CPOE, posts after the game, usually the same night.${isLive ? ' Updates every 30 seconds.' : ''}</p>`;
+        ${isLive ? '<p class="note">Updates every 30 seconds.</p>' : ''}`;
       if (isLive) liveGameTimer = setTimeout(load, 30000);
     } catch (e) {
       $('#live-body').innerHTML = `<p class="note">Couldn't reach ESPN's live feed (${esc(e.message)}). Try again in a moment.</p>`;
@@ -1567,6 +1572,7 @@ document.querySelector('main').addEventListener('keydown', e => { if (e.key === 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
 const openFromStrip = e => { const g = e.target.closest('[data-live-game]'); if (g) openLiveGame(g.dataset.liveGame, g.dataset.away, g.dataset.home); };
 $('#scores').addEventListener('click', openFromStrip);
+$('#strip-title').addEventListener('click', e => { const b = e.target.closest('[data-strip]'); if (b && b.dataset.strip !== '') { STRIP_WK = +b.dataset.strip; renderStrip(); } });
 $('#scores').addEventListener('keydown', e => { if (e.key === 'Enter') openFromStrip(e); });
 $('#live-modal').addEventListener('click', e => { if (e.target.id === 'live-modal' || e.target.closest('#live-close')) closeLiveGame(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#live-modal').hidden) closeLiveGame(); });

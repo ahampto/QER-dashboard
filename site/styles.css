@@ -411,3 +411,9 @@ tr.pin-row td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 .rank-table td.l { white-space: normal; }
 .rank-table .who { min-width: 180px; }
 .rank-table .pbar i { width: 64px; }
+
+/* scoreboard strip: browse earlier weeks */
+.strip-nav { display: inline-flex; align-items: center; gap: 6px; }
+.strip-nav button { font: 600 14px/1 var(--f-mono); color: var(--ink-2); background: var(--surface-2, #161f2a); border: 1px solid var(--line); border-radius: 6px; width: 22px; height: 22px; cursor: pointer; padding: 0; }
+.strip-nav button:disabled { opacity: .35; cursor: default; }
+.strip-nav button:not(:disabled):hover { color: var(--ink); border-color: var(--ink-3); }
