@@ -152,6 +152,8 @@ const METRICS = {
   cpoe: { label: 'CPOE', short: 'CPOE', dec: 1, game: g => g.cpoe, scale: v => Math.max(0, Math.min(100, (v + 20) / 40 * 100)) },
   // his team's record in the games he played (value = win share, ties count half; shown as W-L)
   rec: { label: 'Team record', short: 'Record', game: g => winVal(g), scale: v => v * 100 },
+  // context-adjusted QER (FTN charting, 2022 on): drops caught, only his sacks, INT-worthy throws picked
+  ctx: { label: 'Context QER', short: 'Context', game: g => g.qer_ctx, scale: v => v },
 };
 const fmtM = (k, v) => v == null ? '–' : (METRICS[k].dec === 2 ? f2(v) : f1(v));
 // 'last3' is the stored key for "his last N games" (N = state.rf.lastN, 3 by default)
@@ -177,6 +179,7 @@ const winVal = g => g.result === 'W' ? 1 : g.result === 'T' ? 0.5 : g.result ===
 function metricOver(metric, gs) {
   if (!gs.length) return null;
   if (metric === 'qer') return avgQER(gs);
+  if (metric === 'ctx') { const c = gs.filter(g => g.qer_ctx != null); return c.length ? avgQER(c, 'qer_ctx') : null; }
   if (metric === 'pr') {
     const s = gs.reduce((a, g) => [a[0] + g.comp, a[1] + g.att + (g.spikes || 0), a[2] + g.yds, a[3] + g.td, a[4] + g.ints], [0, 0, 0, 0, 0]);
     return passerRating(...s);
@@ -215,7 +218,7 @@ function lastTeamGames(id, team, W, N, back = false) {
 // this season's value, the value over his last n games (or over the games in win), and the trend line
 function metricValues(sn, W, metric, n = 3, back = false, win = null) {
   const cur = gamesThrough(sn.qb_id, W), pool = poolGames(sn.qb_id, W, back), last = win || pool.slice(-n);
-  const season = !cur.length ? null : ['rec', 'epa', 'epy', 'cpoe'].includes(metric) ? metricOver(metric, cur)
+  const season = !cur.length ? null : ['rec', 'epa', 'epy', 'cpoe', 'ctx'].includes(metric) ? metricOver(metric, cur)
     : metric === 'qer' ? sn.season_qer : metric === 'pr' ? sn.season_passer_rating : sn.season_qbr;
   const recent = win ? metricOver(metric, win) : metric === 'qbr' ? metricOver('qbr', pool.filter(g => g.qbr != null).slice(-n)) : metricOver(metric, last);
   const tm = metric === 'rec' ? METRICS.qer : METRICS[metric], tg = back ? pool.slice(-Math.max(n, cur.length)) : cur;
@@ -282,10 +285,12 @@ function seg(name, opts, cur, disabled = [], why = 'Power is built from QER only
 }
 
 // ---------- rankings
-const METRIC_OPTS = { qer: 'QER', pr: 'Passer rating', qbr: 'QBR', epa: 'EPA/DB', epy: 'EPY/DB', cpoe: 'CPOE', rec: 'Record' };
+const METRIC_OPTS = { qer: 'QER', pr: 'Passer rating', qbr: 'QBR', epa: 'EPA/DB', epy: 'EPY/DB', cpoe: 'CPOE', rec: 'Record', ctx: 'Context QER' };
+const CTX_FROM = 2022;   // FTN charting starts in 2022
 const selStyle = 'height:34px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#161f2a);color:var(--ink);padding:0 8px;font:inherit';
 function renderRankings() {
   const W = state.week;
+  if (state.season < CTX_FROM) { if (state.rmetric === 'ctx') state.rmetric = 'qer'; if (state.rcmp === 'ctx') state.rcmp = ''; }
   if (state.rcmp === state.rmetric) state.rcmp = '';
   const cmp = state.rcmp || null;
   // Power is QER-only; in compare, both sides rank by the same window, so Power isn't offered there
@@ -318,7 +323,7 @@ function renderRankings() {
   const winWords = by === 'season' ? `${state.season} season, through week ${W}` : `his team's last ${N} game${N === 1 ? '' : 's'} through week ${W}`;
   const controls = `
       <div class="controls"><div><span class="eyebrow">Rank by</span>${seg('rby', BY(), by, metric === 'qer' && !cmp ? [] : ['power'], cmp ? 'Power has no second metric to compare' : 'Power is built from QER only')}</div>
-        <div><span class="eyebrow">Metric</span>${seg('rmetric', METRIC_OPTS, metric)}</div>
+        <div><span class="eyebrow">Metric</span>${seg('rmetric', METRIC_OPTS, metric, state.season < CTX_FROM ? ['ctx'] : [], `Context QER uses FTN data, ${CTX_FROM} on`)}</div>
         <div><span class="eyebrow">Compare side by side</span><div style="display:flex;gap:6px;align-items:center"><select id="rcmp" aria-label="Second ranking, side by side" style="${selStyle}">
           <option value="">Off</option>${Object.entries(METRIC_OPTS).filter(([k]) => k !== metric).map(([k, l]) => `<option value="${k}" ${k === cmp ? 'selected' : ''}>${l}</option>`).join('')}</select>${cmp ? `<button data-rswap="1" title="Swap the two sides" style="${selStyle};padding:0 10px;cursor:pointer">⇄ Swap</button>` : ''}</div></div>
         <div><span class="eyebrow">Ties broken by</span><select id="rtie" aria-label="Tie-breaker metric" style="${selStyle}">
@@ -735,7 +740,7 @@ function renderQB() {
         <span>${Math.round(sn.own_weight * 100)}% his ${state.season} QER (${f1(sn.form_qer)})<br>${Math.round((1 - sn.own_weight) * 100)}% ${sn.prior_source === 'last season' ? 'his adjusted ' + (state.season - 1) : 'league average'} (${f1(sn.prior)})</span></div>
       <div class="panel cmp"><div class="controls" style="margin:0 0 10px">${lastCtrl(N, 'qlast')}</div><div class="tbl-wrap"><table>
         <thead><tr><th class="l">Metric</th><th>Season</th><th>Last ${N}</th><th>Change</th><th>Best game</th><th class="hide-sm">By game</th></tr></thead>
-        <tbody>${['qer', 'pr', 'qbr'].map(k => {
+        <tbody>${['qer', 'pr', 'qbr', ...(gl.some(g => g.qer_ctx != null) ? ['ctx'] : [])].map(k => {
           const mv = metricValues(sn, W, k, N, false, glN), M = METRICS[k];
           const best = Math.max(...gl.map(M.game).filter(v => v != null));
           const d = mv.recent == null || mv.season == null ? null : mv.recent - mv.season;
@@ -744,6 +749,7 @@ function renderQB() {
         }).join('')}
           <tr style="cursor:default"><td class="l"><b>Record</b><span class="dim" style="font-size:12px"> his team, games he played</span></td><td class="num big">${recOf(gl)}</td><td class="num big">${recOf(glN)}</td><td></td><td></td><td class="hide-sm"></td></tr></tbody></table></div></div>
     </div>
+    ${ctxNote(gl)}
     <div class="qb-grid">
       <div class="panel chart-panel" id="trend-panel"><h3>Game by game</h3><p>All three on a 0–100 scale (passer rating divided by 158.3).</p>
         <div class="legend" style="margin-bottom:6px"><span><i class="ln" style="--c:${C.qer}"></i>QER</span><span><i class="ln" style="--c:${C.pr}"></i>Passer rating</span><span><i class="ln" style="--c:${C.qbr}"></i>QBR</span></div>
@@ -907,6 +913,8 @@ function renderMethod() {
     ['Scoring drive · drive EPA', 'A drive that ended in a TD or FG, and the total EPA of every play on it.'],
     ['Garbage time', `Plays run after the game is effectively decided: his team's chance of winning is under ${Math.round((p.garbage_wp_lo ?? .05) * 100)}% or over ${Math.round((p.garbage_wp_hi ?? .95) * 100)}% before the snap. ${gtWeights(p)} Late padding against a soft defense counts least; mistakes still count most of their cost; plays that built the lead count in full.`],
     ['Drawn pass interference', 'A defensive pass interference flag is logged with no passer, so it is left out of the drive totals used for scoring credit: it neither lowers nor raises the QB\'s share.'],
+    ['Context QER', 'QER with the luck taken out. Using FTN\'s review of every play (2022 on), dropped passes count as catches, only the sacks that were the QB\'s fault count against him, and interception-worthy throws the defense dropped count as interceptions. It appears a few days after each game, once FTN\'s data arrives.'],
+    ['Goal-line plays', 'Inside the 5, a designed QB run (sneak, push) or a shovel or flip pass caught behind the line counts like a handoff for scoring credit: it stays in the drive, not in his share. A scramble still counts as his.'],
     ['Roughing the passer', 'The defender\'s mistake, so only the throw\'s own value counts toward scoring credit. On a completion, the 15 penalty yards are taken out of the play\'s value for both the QB and the drive; a flag that wipes out the play is left out of the drive, like drawn pass interference.'],
     ['Scoring credit · z', `On each scoring drive, the QB's share = (his pass EPA, with YAC filtered out like EPY, + ${p.rush_lambda} × his positive rush EPA) ÷ drive EPA, capped 0–1. Credit = share × points. z = total credit ÷ dropbacks. Input to C.`],
     ['Fumble cost', `Every fumble charged to the QB costs ${p.fumble_expected_cost} EPA (the average cost of a QB fumble), whoever recovers; a lost one adds ${Math.round(p.fumble_lost_extra * 100)}% of its actual cost. Center-charged bad snaps don't count.`],
@@ -984,6 +992,7 @@ const fumText = g => g.fumbles ? ` · ${g.fumbles} fum${g.fumbles_lost ? ` (${g.
 
 // ---------- QER version history (newest first); details in docs/METHOD_NOTES.md
 const QER_VERSIONS = [
+  ['v2.13', 'Goal-line QB runs and shovel passes (inside the 5) count like a handoff for scoring credit.', 'A sneak or push from the 1 is a play call most teams hand to a running back; it shouldn\'t pad the QB\'s credit, and a failed one shouldn\'t cost him.'],
   ['v2.12', 'Roughing-the-passer yards no longer count toward scoring credit. The win bonus scales with his share of the team\'s points: every win keeps +1, and the rest is full once his drives produced a typical winner\'s share (38%).', 'Roughing is the defender\'s mistake, like pass interference. A win carried by the defense or run game (Rudolph 2026 wk 12: defense scored 14 of 27) shouldn\'t earn the same bonus as a win he carried.'],
   ['v2.11', 'Garbage time depends on the side: trailing big, good plays count 0.5× and mistakes 0.75×; leading big, everything counts 0.75×.', 'Padding only helps the trailing QB; a leading QB\'s late mistakes are still mistakes and his late good plays are still earned.'],
   ['v2.10', 'Designed screens no longer cost the QB yards: a catch behind the line counts 0 air yards, not negative (he still gets half the normal YAC).', 'Screen-heavy games were graded about 1 point low for their EPA; with the fix they match EPA and winning better.'],
@@ -1027,7 +1036,7 @@ async function renderCareer(id) {
   const host = $('#career'); if (!host) return;
   host.innerHTML = '<p class="note">Loading career…</p>';
   const rows = (await loadCareer()).filter(g => g.qb_id === id);
-  if (state.qb !== id || !$('#career')) return;          // the user moved on while loading
+  if (state.qb !== id || !$('#career')) return;          // the visitor moved on while loading
   const by = {};
   for (const g of rows) (by[g.season] ||= []).push(g);
   const seasons = Object.keys(by).map(Number).sort((a, b) => b - a);
@@ -1387,6 +1396,14 @@ function gameRow(gameId, team) {
   const pool = rows.length ? rows : estRowsFor(state.mweek ?? state.week).filter(r => r.game_id === gameId && r.team === team);
   return pool.sort((a, b) => b.dropbacks - a.dropbacks)[0] || null;
 }
+// one line of context from FTN's play review (2022 on); empty until FTN's data arrives
+const ctxBits = g => `${g.drops} drop${g.drops === 1 ? '' : 's'}${g.drops ? ` (${g.drop_yds} yds)` : ''} · ${g.int_worthy_unpicked} INT-worthy not picked · ${g.qb_fault_sacks} of ${g.sacks_charted} sacks his fault`;
+function ctxNote(gl) {
+  const c = gl.filter(g => g.qer_ctx != null); if (!c.length) return '';
+  const t = k => c.reduce((a, g) => a + (g[k] || 0), 0);
+  const sum = { drops: t('drops'), drop_yds: t('drop_yds'), int_worthy_unpicked: t('int_worthy_unpicked'), qb_fault_sacks: t('qb_fault_sacks'), sacks_charted: t('sacks_charted') };
+  return `<p class="note ctx-note" title="Context QER: the same formula with dropped passes counted as catches, only the sacks that were his fault, and interception-worthy throws counted as picks (FTN data). The official QER doesn't use it.">Context QER ${f1(metricOver('ctx', c))} over ${c.length} game${c.length === 1 ? '' : 's'} · ${ctxBits(sum)}.</p>`;
+}
 async function officialRows(espnId, season) {
   try {
     const d = await loadSeason(season);
@@ -1439,7 +1456,7 @@ async function openLiveGame(id, away, home) {
                 : `<div><small>Passer rating</small><b class="num">${f1(q.pr)}</b><span>of 158.3${q.pr_espn != null && isFinite(q.pr_espn) && Math.abs(q.pr_espn - q.pr) > 0.15 ? ` · ESPN ${f1(q.pr_espn)}` : ''}</span></div>`}
               ${q.off?.qbr != null ? `<div><small>ESPN QBR</small><b class="num">${f1(q.off.qbr)}</b><span>official, 0–100</span></div>`
                 : `<div><small>ESPN QBR</small><b class="num">${q.qbr == null ? '–' : f1(q.qbr)}</b><span>${q.qbr == null ? 'not posted yet' : isLive ? 'live, 0–100' : 'ESPN final, 0–100'}</span></div>`}
-            </div></div>`; }).join('')}</div>
+            </div>${q.off?.qer_ctx != null ? `<p class="ctx-line" title="Same formula with drops caught, only his sacks, and INT-worthy throws picked (FTN data). The official QER doesn't use it.">Context QER <b>${f1(q.off.qer_ctx)}</b> · ${ctxBits(q.off)}</p>` : ''}</div>`; }).join('')}</div>
         ${others.length ? `<p class="note">Also threw: ${others.map(q => `${esc(q.name)} (${q.team}) ${q.comp}/${q.att}, ${q.yds} yds`).join(' · ')}</p>` : ''}
         ${isLive ? '<p class="note">Updates every 30 seconds.</p>' : ''}`;
       if (isLive) liveGameTimer = setTimeout(load, 30000);

@@ -107,7 +107,16 @@ Backtest, v2.10 -> v2.11 (2006-2025; 2022-2025 in brackets):
 Examples: Carr 2024 wk 2 (INT + sack up big) 90.9 -> 83.8; Brady 2012 wk 12 (sharp while
 up 30) 67.9 -> 75.4; Bollinger 2008 wk 9 (17 dropbacks trailing big) 34.7 -> 22.6.
 
-v2.12 (default) makes two changes the user set:
+v2.13 (default): at the goal line (inside the 5), a designed QB run (sneak, push; not a
+scramble) or a pass caught at or behind the line (shovel, flip) counts like a handoff in C: it
+stays in the drive's EPA but not in the QB's share, so goal-line play calls don't pad his
+credit, and failed sneaks don't cost him either. Backtest v2.12 -> v2.13 (2006-2025):
+consistency 0.505 -> 0.508; vs same-game EPA 0.874 -> 0.873; vs winning 0.554 -> 0.553;
+predictions unchanged; average start 48.95 -> 48.84. Examples: J. Allen 2025 wk 8 (two
+1-yard TD runs) 53.7 -> 43.8; Mahomes 2018 wk 1 (two shovel TDs from the 1) 75.5 -> 65.8;
+Hurts 2022 wk 11 (two failed sneaks no longer count against him) 51.1 -> 58.7.
+
+v2.12 makes two changes:
   * Roughing the passer is the defender's mistake, so only the throw's own value counts in C,
     for the QB and the drive alike: on a completion the penalty yards' share of the EPA is
     removed; a flag that wipes out the play is left out of the drive's EPA (as drawn DPI has
@@ -126,7 +135,7 @@ Examples: Rudolph 2026 wk 12 (defense scored 14 of 27, roughing yards on a FG dr
 2009 wk 5 (wiped-out roughing play no longer counted against his share) 60.8 -> 65.2;
 Tagovailoa 2023 wk 3 (70-20, 21% of the points) 90.7 -> 89.0; Burrow 2026 wk 12 unchanged.
 
-QERParams.v2_2() reproduces the original workbook exactly; v2_3() to v2_11() are the
+QERParams.v2_2() reproduces the original workbook exactly; v2_3() to v2_12() are the
 earlier versions.
 """
 from __future__ import annotations
@@ -136,7 +145,8 @@ from dataclasses import dataclass
 _A_V25 = dict(a_offset=10.0, a_full_cpoe=10.0)          # A before v2.6: CPOE -10 to +10
 _NO_GARBAGE = dict(garbage_weight=1.0, garbage_weight_leading=1.0, garbage_mistake_weight_leading=1.0,
                    garbage_mistake_weight_behind=1.0)
-_V211 = dict(rtp_rule="count", bonus_share_ref=None)   # before v2.12
+_V212 = dict(goal_line_rule="count")                    # before v2.13
+_V211 = dict(rtp_rule="count", bonus_share_ref=None, **_V212)   # before v2.12
 _V27 = dict(dpi_rule="count", **_NO_GARBAGE, **_V211)   # before v2.8 / v2.9
 _V210 = dict(garbage_weight_leading=0.5, garbage_mistake_weight_leading=0.5,
              garbage_mistake_weight_behind=0.5, **_V211)   # before v2.11: every decided-time play counted half
@@ -218,6 +228,11 @@ class QERParams:
     # "count": a roughing-the-passer flag's yards count in the QB's and the drive's EPA (v2.11
     # and earlier). "neutral": only the throw's own value counts (see features._rtp_keep).
     rtp_rule: str = "neutral"
+    # Goal line: inside the opponent's goal_line_yards, a designed QB run (sneak, push; not a
+    # scramble) or a pass caught at or behind the line (shovel, flip) counts like a handoff:
+    # it stays in the drive's EPA but not in the QB's share. "count": v2.12 and earlier.
+    goal_line_rule: str = "neutral"
+    goal_line_yards: float = 5.0
     # Garbage time: dropbacks taken when the offense's pre-snap win probability is outside
     # [garbage_wp_lo, garbage_wp_hi] count garbage_weight as much in A-D (1.0 = no change).
     # Scoring drives are weighted by the win probability when the drive started.
@@ -287,6 +302,11 @@ class QERParams:
     def v2_10(cls) -> "QERParams":
         """v2.10: every play in decided time counted half, for both sides."""
         return cls(**_V210)
+
+    @classmethod
+    def v2_12(cls) -> "QERParams":
+        """v2.12: goal-line QB runs and shovel passes counted for the QB."""
+        return cls(**_V212)
 
     @classmethod
     def v2_11(cls) -> "QERParams":

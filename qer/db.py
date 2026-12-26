@@ -26,6 +26,7 @@ TABLES = {
     "players": "QB profiles: photo, jersey, college, draft (all seasons)",
     "injuries": "Weekly official injury reports",
     "teams": "Team names and colors",
+    "ftn_charting": "FTN play charting, 2022 on: drops, QB-fault sacks, INT-worthy throws",
     "pipeline_runs": "Audit log of pipeline runs",
 }
 
@@ -35,6 +36,7 @@ INDEXES = [
     "CREATE INDEX IF NOT EXISTS ix_qb_games_season_week ON qb_games (season, week)",
     "CREATE INDEX IF NOT EXISTS ix_qb_games_qb ON qb_games (qb_id)",
     "CREATE INDEX IF NOT EXISTS ix_power_season_week ON power_ratings (season, week)",
+    "CREATE INDEX IF NOT EXISTS ix_ftn_play ON ftn_charting (game_id, play_id)",
 ]
 
 

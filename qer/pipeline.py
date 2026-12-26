@@ -20,6 +20,7 @@ import sys
 import pandas as pd
 
 from . import db, sources
+from .context import context_scores
 from .features import drive_credits, qb_game_features
 from .formula import passer_rating, score
 from .params import DEFAULT_PARAMS, QERParams
@@ -42,6 +43,10 @@ def ingest(engine, seasons: list[int], loaders=sources) -> dict:
             engine, "games", sched[sched.season == season], {"season": season})
         counts[f"qbr_{season}"] = db.replace_slice(
             engine, "qbr_weekly", qbr[qbr.season == season], {"season": season})
+        if hasattr(loaders, "load_ftn"):
+            ftn = loaders.load_ftn(season)
+            if not ftn.empty:
+                counts[f"ftn_{season}"] = db.replace_slice(engine, "ftn_charting", ftn, {"season": season})
         if hasattr(loaders, "load_injuries"):
             inj = loaders.load_injuries(season)
             if not inj.empty:
@@ -111,6 +116,12 @@ def compute(engine, seasons: list[int], params: QERParams = DEFAULT_PARAMS,
                if db.table_exists(engine, "qbr_weekly") else pd.DataFrame(
                    columns=["season", "week", "team", "name_last", "qbr", "name_display", "headshot_href"]))
         scored = _attach_qbr(scored, qbr)
+        # Context-adjusted QER (2022 on, once FTN has charted the game): a separate column;
+        # the official QER above is computed from the real plays and never changes
+        if db.table_exists(engine, "ftn_charting"):
+            ftn = db.read_sql(engine, "SELECT * FROM ftn_charting WHERE season = :s", s=season)
+            if not ftn.empty:
+                scored = scored.merge(context_scores(plays, ftn, params), on=["game_id", "qb_id"], how="left")
         scored["computed_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         counts[f"qb_games_{season}"] = db.replace_slice(engine, "qb_games", scored, {"season": season})
 

@@ -180,3 +180,29 @@ def test_roughing_the_passer_is_neutral_v212():
     assert old.qb_pass_epa == 4.0 and old.drive_epa == 6.0            # flag yards counted
     assert new.qb_pass_epa == 2.5 and new.drive_epa == 2.5            # 2.0 + 2.0 x 5/20; wiped play out
     assert new.share == 1.0 and abs(old.share - 2 / 3) < 1e-9
+
+
+def test_goal_line_runs_and_shovels_count_like_a_handoff_v213():
+    """v2.13: inside the 5, a designed QB run or a pass caught behind the line stays in the
+    drive's EPA but not in the QB's share; a scramble still counts."""
+    import pandas as pd
+
+    from qer.features import drive_credits
+    from qer.params import QERParams
+    base = dict(game_id="g", posteam="AAA", drive=1, qb_spike=0, fixed_drive_result="Touchdown", penalty_type=None,
+                penalty_yards=0, wp=0.5, xyac_mean_yardage=None, yards_after_catch=0, qb_scramble=0)
+    pas = dict(play_type="pass", pass_attempt=1, complete_pass=1, rusher_player_id=None, passer_player_id="QB")
+    run = dict(play_type="run", pass_attempt=0, complete_pass=0, passer_player_id=None, air_yards=None,
+               passing_yards=None, yards_gained=1)
+    pl = pd.DataFrame([
+        {**base, **pas, "play_id": 1, "yardline_100": 40, "air_yards": 20, "passing_yards": 20,
+         "yards_gained": 20, "epa": 2.0},
+        {**base, **pas, "play_id": 2, "yardline_100": 3, "air_yards": -2, "passing_yards": 2,
+         "yards_gained": 2, "epa": 1.0},
+        {**base, **run, "play_id": 3, "yardline_100": 1, "rusher_player_id": "QB", "epa": 1.0},
+        {**base, **run, "play_id": 4, "yardline_100": 4, "rusher_player_id": "QB", "qb_scramble": 1, "epa": 1.0}])
+    old = drive_credits(pl, QERParams.v2_12()).iloc[0]
+    new = drive_credits(pl, QERParams()).iloc[0]
+    assert old.drive_epa == new.drive_epa == 5.0                  # the drive keeps every play
+    assert old.qb_rush_epa == 2.0 and new.qb_rush_epa == 1.0      # the sneak is out, the scramble stays
+    assert new.qb_pass_epa < old.qb_pass_epa                      # the shovel is out

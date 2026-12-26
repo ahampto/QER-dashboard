@@ -25,6 +25,7 @@ QBR_URL = BASE + "/espn_data/qbr_week_level.parquet"
 PLAYERS_URL = BASE + "/players/players.parquet"
 INJURIES_URL = BASE + "/injuries/injuries_{season}.parquet"
 TEAMS_URL = BASE + "/teams/teams_colors_logos.csv"
+FTN_URL = BASE + "/ftn_charting/ftn_charting_{season}.parquet"   # FTN play charting, 2022 on
 
 # ESPN uses a few different team codes from nflverse
 ESPN_TEAM_FIX = {"WSH": "WAS", "LAR": "LA"}
@@ -101,6 +102,27 @@ def load_injuries(season: int) -> pd.DataFrame:
     keep = ["season", "game_type", "week", "team", "gsis_id", "position", "full_name",
             "report_primary_injury", "report_status", "practice_status"]
     return raw[[c for c in keep if c in raw]].rename(columns={"gsis_id": "player_id"})
+
+
+FTN_COLUMNS = ["is_drop", "is_qb_fault_sack", "is_interception_worthy", "is_catchable_ball", "is_qb_sneak"]
+
+
+def load_ftn(season: int) -> pd.DataFrame:
+    """FTN's play charting (drops, QB-fault sacks, INT-worthy throws), 2022 on. It posts a few
+    days after games and is used only for the context-adjusted QER, never the official one."""
+    if season < 2022:
+        return pd.DataFrame()
+    try:
+        raw = pd.read_parquet(io.BytesIO(_fetch(FTN_URL.format(season=season))))
+    except RuntimeError:          # not published yet
+        log.warning("no FTN charting file for %s", season)
+        return pd.DataFrame()
+    out = raw.rename(columns={"nflverse_game_id": "game_id", "nflverse_play_id": "play_id"})
+    out = out[["season", "week", "game_id", "play_id"] + [c for c in FTN_COLUMNS if c in out]]
+    for c in FTN_COLUMNS:          # booleans with blanks -> 1/0/NA, which SQLite and Postgres both store
+        if c in out:
+            out[c] = out[c].map({True: 1, False: 0}).astype("Int64")
+    return out.dropna(subset=["game_id", "play_id"]).astype({"play_id": float})
 
 
 def load_teams() -> pd.DataFrame:

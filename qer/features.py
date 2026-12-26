@@ -37,7 +37,7 @@ from .params import DEFAULT_PARAMS, QERParams
 PLAY_COLUMNS = [
     "game_id", "play_id", "season", "season_type", "week", "game_date",
     "home_team", "away_team", "home_score", "away_score", "posteam", "defteam",
-    "drive", "fixed_drive_result", "play_type", "qtr", "down",
+    "drive", "fixed_drive_result", "play_type", "qtr", "down", "yardline_100",
     "pass_attempt", "complete_pass", "sack", "qb_spike", "qb_kneel", "qb_scramble",
     "two_point_attempt", "penalty_type", "penalty_yards",
     "interception", "pass_touchdown", "rush_attempt", "rush_touchdown",
@@ -162,6 +162,16 @@ def drive_credits(plays: pd.DataFrame, p: QERParams = DEFAULT_PARAMS) -> pd.Data
         keep = _rtp_keep(scoring[rtp])
         scoring.loc[rtp, "drive_play_epa"] = scoring.loc[rtp, "epa"].fillna(0) * keep
         scoring.loc[rtp, "f_pass_epa"] = scoring.loc[rtp, "f_pass_epa"] * keep
+    scoring["rush_epa_qb"] = scoring["epa"]
+    if p.goal_line_rule == "neutral" and "yardline_100" in scoring:
+        # At the goal line a QB sneak or push and a shovel or flip pass are play calls a handoff
+        # would also score on: they stay in the drive's EPA, but not in the QB's share.
+        near = pd.to_numeric(scoring["yardline_100"], errors="coerce") <= p.goal_line_yards
+        designed_run = scoring["play_type"].eq("run") & scoring["qb_scramble"].fillna(0).eq(0)
+        air = pd.to_numeric(scoring["air_yards"], errors="coerce")
+        behind_line = scoring["pass_attempt"].fillna(0).eq(1) & (air <= 0)
+        scoring.loc[near & designed_run, "rush_epa_qb"] = 0.0
+        scoring.loc[near & behind_line, "f_pass_epa"] = 0.0
     key = ["game_id", "posteam", "drive"]
     drive = scoring.groupby(key).agg(drive_epa=("drive_play_epa", "sum"),
                                      drive_result=("drive_label", "first")).reset_index()
@@ -170,7 +180,7 @@ def drive_credits(plays: pd.DataFrame, p: QERParams = DEFAULT_PARAMS) -> pd.Data
               .groupby(key + ["passer_player_id"])["f_pass_epa"].sum()
               .rename("qb_pass_epa").reset_index().rename(columns={"passer_player_id": "qb_id"}))
     rushes = (scoring[scoring.rusher_player_id.notna()]
-              .groupby(key + ["rusher_player_id"])["epa"].sum()
+              .groupby(key + ["rusher_player_id"])["rush_epa_qb"].sum()
               .rename("qb_rush_epa").reset_index().rename(columns={"rusher_player_id": "qb_id"}))
     # Only players who threw on the drive's team are QBs here; rushers join onto them.
     qb_ids = set(passes.qb_id)
